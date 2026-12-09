@@ -2,13 +2,21 @@ import * as vscode from 'vscode';
 import {
 	BUCKET_OPACITY,
 	CATEGORY_ORDER,
+	CONFIG_NAMESPACE,
 	EXTENSION_TITLE,
+	MODELS_COLORS,
 	OPEN_PANEL_COMMAND,
 	OPEN_PANEL_SETTINGS_COMMAND,
 	SVG_CONFIG,
 	THEME_COLORS
 } from './constants';
-import { formatQuotaPercent, formatRemainingTimeSeparate, formatStatusBarText } from './formatter';
+import { formatQuotaPercent, formatRemainingTimeSeparate, formatStatusBarText, resolveLocale } from './formatter';
+import {
+	buildResetTimelineModel,
+	formatShortWeekday,
+	getCategoryColorKey,
+	ResetTimelineModel
+} from './timeline';
 import { QuotaGroup, UsageStatistics } from './types';
 import { escapeHtml, getProgressStopIndex, isNotStartedQuota, isWeeklyLimitReached, sortQuotaBuckets } from './utils';
 
@@ -30,7 +38,9 @@ const CARD_METRICS = {
 	barHeight: 5,
 	barRadius: 2.5,
 	bucketRowHeight: 50,
-	bucketRowGap: 8
+	bucketRowGap: 8,
+	timelineCardHeight: 86,
+	timelineGap: 8
 } as const;
 
 const FONT_SIZE = {
@@ -60,10 +70,22 @@ interface CategorySvgOptions {
 	now: number;
 }
 
-function getThemeColors(): ThemeColors {
+function isLightColorTheme(): boolean {
 	const { kind } = vscode.window.activeColorTheme;
-	const isLight = kind === vscode.ColorThemeKind.Light || kind === vscode.ColorThemeKind.HighContrastLight;
+	return kind === vscode.ColorThemeKind.Light || kind === vscode.ColorThemeKind.HighContrastLight;
+}
+
+function getThemeColors(isLight: boolean): ThemeColors {
 	return isLight ? THEME_COLORS.light : THEME_COLORS.dark;
+}
+
+function getModelCategoryColor(category: string, isLight: boolean, fallback: string): string {
+	const colorKey = getCategoryColorKey(category);
+	if (!colorKey) {
+		return fallback;
+	}
+	const palette = isLight ? MODELS_COLORS.light : MODELS_COLORS.dark;
+	return palette[colorKey];
 }
 
 function getBarColor(percentage: number, colors: ThemeColors): string {
@@ -225,9 +247,9 @@ function buildCategorySvg(options: CategorySvgOptions): string {
 			svg += `
 		<text x="${box.itemXEnd}" y="${box.labelY}" fill="${colors.text}" fill-opacity="${OPACITY.medium}" ${textStyleEnd} font-size="11" font-weight="650">${escapeHtml(bucketLabel)}</text>`;
 
+			let resetSvg: string | null = null;
 			if (typeof bucket.resetTime === 'number') {
 				const bucketResetMs = bucket.resetTime - now;
-				let resetSvg: string;
 				if (isNotStartedQuota(bucketPercentage, bucketResetMs)) {
 					resetSvg = `<tspan fill-opacity="${OPACITY.medium}">Not started</tspan>`;
 				} else {
@@ -241,7 +263,11 @@ function buildCategorySvg(options: CategorySvgOptions): string {
 						resetSvg = `<tspan fill-opacity="${OPACITY.high}">${relText}</tspan>`;
 					}
 				}
+			} else if (isNotStartedQuota(bucketPercentage, null)) {
+				resetSvg = `<tspan fill-opacity="${OPACITY.medium}">Not started</tspan>`;
+			}
 
+			if (resetSvg) {
 				svg += `
 		<text x="${box.itemXEnd}" y="${box.percentY}" fill="${colors.text}" ${textStyleEnd} font-size="11" font-weight="600">${resetSvg}</text>`;
 			}
@@ -298,6 +324,9 @@ function buildCategorySvg(options: CategorySvgOptions): string {
 		<text x="${contentXEnd}" y="${bodyY + 13}" fill="${textColor}" fill-opacity="${OPACITY.medium}" ${textStyleEnd} font-size="${FONT_SIZE.xs}" font-weight="500">${escapeHtml(timer.absoluteText)}</text>`;
 				}
 			}
+		} else if (isNotStartedQuota(percentage, null)) {
+			svg += `
+		<text x="${contentXEnd}" y="${bodyY}" fill="${colors.text}" fill-opacity="${OPACITY.medium}" ${textStyleEnd} font-size="${FONT_SIZE.md}" font-weight="600">Not started</text>`;
 		}
 	}
 
@@ -306,14 +335,119 @@ function buildCategorySvg(options: CategorySvgOptions): string {
 	return svg;
 }
 
-function buildSvgContent(categories: string[], groups: Record<string, QuotaGroup>, plan: string | undefined, now: number): string {
+function buildTimelineSvg(options: {
+	timeline: ResetTimelineModel;
+	totalWidth: number;
+	yOffset: number;
+	colors: ThemeColors;
+	isLight: boolean;
+	locale: string | undefined;
+}): string {
+	const { timeline, totalWidth, yOffset, colors, isLight, locale } = options;
+	const { cardPadding, cardRadius } = LAYOUT;
+	const cardX = cardPadding;
+	const cardY = yOffset;
+	const cardW = totalWidth - (cardPadding * 2);
+	const cardH = CARD_METRICS.timelineCardHeight;
+	const innerX = cardX + 12;
+	const innerW = cardW - 24;
+	const colW = innerW / timeline.dayCount;
+	const trackY = cardY + 54;
+	const trackH = 4;
+	const gap = 2;
+	const labelY = cardY + 73;
+	const fontStyle = 'dominant-baseline="middle" font-family="system-ui, sans-serif"';
+
+	let svg = `
+		<rect x="${cardX}" y="${cardY}" rx="${cardRadius}" width="${cardW}" height="${cardH}" fill="${colors.cardFill}" stroke="${colors.cardBorder}" stroke-width="1"/>`;
+
+	const nowX = innerX + (timeline.nowPct / 100) * innerW;
+
+	for (let i = 0; i < timeline.dayCount; i++) {
+		const date = new Date(timeline.dayStarts[i]);
+		const isToday = i === 0;
+		const isResetDay = timeline.eventsByDay[i].length > 0;
+		const colCenterX = innerX + (i + 0.5) * colW;
+
+		const segX = innerX + i * colW + (i > 0 ? gap / 2 : 0);
+		const segW = colW - (i > 0 ? gap / 2 : 0) - (i < timeline.dayCount - 1 ? gap / 2 : 0);
+
+		if (isToday) {
+			svg += `
+		<rect x="${segX.toFixed(1)}" y="${cardY + 10}" rx="6" width="${segW.toFixed(1)}" height="32" fill="${colors.text}" fill-opacity="0.08"/>`;
+		}
+
+		const weekdayText = escapeHtml(formatShortWeekday(date, locale).toUpperCase());
+		svg += `
+		<text x="${colCenterX.toFixed(1)}" y="${cardY + 20}" fill="${colors.text}" fill-opacity="${isToday ? 0.85 : 0.45}" text-anchor="middle" ${fontStyle} font-size="9" font-weight="600">${weekdayText}</text>
+		<text x="${colCenterX.toFixed(1)}" y="${cardY + 34}" fill="${colors.text}" fill-opacity="${isToday || isResetDay ? 0.95 : 0.55}" text-anchor="middle" ${fontStyle} font-size="12" font-weight="700">${date.getDate()}</text>`;
+
+		const segY = (trackY - trackH / 2).toFixed(1);
+		svg += `
+		<rect x="${segX.toFixed(1)}" y="${segY}" rx="2" width="${segW.toFixed(1)}" height="${trackH}" fill="${colors.barBackground}" fill-opacity="0.5"/>`;
+
+		const elapsedW = Math.max(0, Math.min(segW, nowX - segX));
+		if (elapsedW > 0) {
+			svg += `
+		<rect x="${segX.toFixed(1)}" y="${segY}" rx="2" width="${elapsedW.toFixed(1)}" height="${trackH}" fill="${colors.text}" fill-opacity="0.45"/>`;
+		}
+	}
+
+	svg += `
+		<rect x="${(nowX - 1).toFixed(1)}" y="${trackY - 6}" rx="1" width="2" height="12" fill="${colors.text}" fill-opacity="0.9"/>`;
+
+	for (const cluster of timeline.dotClusters) {
+		for (const { event, leftPct, offsetPx } of cluster) {
+			const rawCx = innerX + (leftPct / 100) * innerW + offsetPx;
+			const cx = Math.max(innerX + 4.5, Math.min(innerX + innerW - 4.5, rawCx));
+			const categoryColor = getModelCategoryColor(event.category, isLight, colors.text);
+			svg += `
+		<circle cx="${cx.toFixed(1)}" cy="${trackY}" r="4.5" fill="${categoryColor}"/>`;
+		}
+	}
+
+	let colStart = 0;
+	for (const cell of timeline.labelCells) {
+		if (cell.events.length > 0) {
+			const cellX = innerX + colStart * colW;
+			const cellW = cell.span * colW;
+			const anchor = cell.align === 'start' ? 'start' : cell.align === 'end' ? 'end' : 'middle';
+			const textX = cell.align === 'start' ? cellX : cell.align === 'end' ? cellX + cellW : cellX + cellW / 2;
+			const tspans = cell.events
+				.map(event => {
+					const categoryColor = getModelCategoryColor(event.category, isLight, colors.text);
+					return `<tspan fill="${categoryColor}">${escapeHtml(event.label)}</tspan>`;
+				})
+				.join(`<tspan fill="${colors.text}" fill-opacity="0.4"> · </tspan>`);
+			svg += `
+		<text x="${textX.toFixed(1)}" y="${labelY}" text-anchor="${anchor}" ${fontStyle} font-size="10" font-weight="600">${tspans}</text>`;
+		}
+		colStart += cell.span;
+	}
+
+	return svg;
+}
+
+function buildSvgContent(
+	categories: string[],
+	groups: Record<string, QuotaGroup>,
+	plan: string | undefined,
+	now: number,
+	timeline: ResetTimelineModel | null,
+	locale: string | undefined
+): string {
 	const { columnWidth, columnPadding } = SVG_CONFIG;
-	const colors = getThemeColors();
+	const isLight = isLightColorTheme();
+	const colors = getThemeColors(isLight);
 
 	const totalWidth = categories.length * columnWidth + Math.max(0, categories.length - 1) * columnPadding;
+	const { timelineGap, timelineCardHeight } = CARD_METRICS;
+	const svgHeight = timeline
+		? CARD_METRICS.cardHeight + (LAYOUT.cardPadding * 2) + timelineGap + timelineCardHeight
+		: CARD_METRICS.svgHeight;
 
 	let svg = `<?xml version="1.0" encoding="UTF-8"?>
-<svg width="${totalWidth}" height="${CARD_METRICS.svgHeight}" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="${EXTENSION_TITLE} Statistics">`;
+<svg width="${totalWidth}" height="${svgHeight}" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="${EXTENSION_TITLE} Statistics">`;
 
 	categories.forEach((category, index) => {
 		const group = groups[category];
@@ -329,6 +463,18 @@ function buildSvgContent(categories: string[], groups: Record<string, QuotaGroup
 			});
 		}
 	});
+
+	if (timeline) {
+		const yOffset = LAYOUT.cardPadding + CARD_METRICS.cardHeight + timelineGap;
+		svg += buildTimelineSvg({
+			timeline,
+			totalWidth,
+			yOffset,
+			colors,
+			isLight,
+			locale
+		});
+	}
 
 	svg += '</svg>';
 	return svg;
@@ -349,9 +495,14 @@ export function renderStats(data: UsageStatistics): { text: string; tooltip: vsc
 	const rawPlanDisplay = data.planName ?? data.plan ?? 'Plan unavailable';
 	const planDisplay = escapeHtml(rawPlanDisplay);
 
+	const config = vscode.workspace.getConfiguration(CONFIG_NAMESPACE);
+	const showTimeline = config.get<boolean>('tooltipResetTimeline', true);
+	const locale = resolveLocale(config.get<string>('dateFormatLocale', 'default'));
+	const timeline = showTimeline ? buildResetTimelineModel(data, now) : null;
+
 	const tooltip = new vscode.MarkdownString();
 	if (categories.length > 0) {
-		const svgContent = buildSvgContent(categories, groups, weeklyPlanLabel, now);
+		const svgContent = buildSvgContent(categories, groups, weeklyPlanLabel, now, timeline, locale);
 		tooltip.appendMarkdown(`<img src="data:image/svg+xml;base64,${Buffer.from(svgContent).toString('base64')}"/>\n\n`);
 	} else {
 		tooltip.appendMarkdown('<div align="center">No quota data available.</div>\n\n');

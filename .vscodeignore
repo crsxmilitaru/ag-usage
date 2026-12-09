@@ -20,7 +20,9 @@ package-lock.json
 assets/**
 !assets/icon.png
 scripts/**
+worker/**
 dev/**
+docs/**
 .idea/**
 .nvmrc
 AGENTS.md

@@ -172,11 +172,17 @@ export function determineCategory(label: string): string {
 	return CATEGORY_NAMES.OTHER;
 }
 
-export function isNotStartedQuota(percentage: number, resetMs: number): boolean {
+export function isNotStartedQuota(percentage: number, resetMs: number | null): boolean {
+	if (percentage < 100) {
+		return false;
+	}
+	if (resetMs === null) {
+		return true;
+	}
 	const toleranceMs = SERVER_STARTUP_TOLERANCE_MINUTES * MS_PER_MINUTE;
 	const nearFiveHours = Math.abs(resetMs - 5 * MS_PER_HOUR) < toleranceMs;
 	const nearSevenDays = Math.abs(resetMs - 7 * MS_PER_DAY) < toleranceMs;
-	return percentage >= 100 && (nearFiveHours || nearSevenDays);
+	return nearFiveHours || nearSevenDays;
 }
 
 export function isWeeklyLimitReached(percentage: number, resetMs: number, plan: string | undefined): boolean {
@@ -237,12 +243,12 @@ function isPanelSectionId(value: string): value is PanelSectionId {
 	return (PANEL_SECTION_IDS as readonly string[]).includes(value);
 }
 
-function insertLegacyHiddenSection(layout: PanelSectionSlot[], id: PanelSectionId): void {
+function insertMissingSection(layout: PanelSectionSlot[], id: PanelSectionId): void {
 	const defaultIndex = PANEL_SECTION_IDS.indexOf(id);
 	for (let i = defaultIndex - 1; i >= 0; i--) {
 		const after = layout.findIndex(slot => slot.id === PANEL_SECTION_IDS[i]);
 		if (after >= 0) {
-			layout.splice(after + 1, 0, { id, hidden: true });
+			layout.splice(after + 1, 0, { id, hidden: false });
 			return;
 		}
 	}
@@ -254,7 +260,7 @@ function insertLegacyHiddenSection(layout: PanelSectionSlot[], id: PanelSectionI
 			break;
 		}
 	}
-	layout.splice(before, 0, { id, hidden: true });
+	layout.splice(before, 0, { id, hidden: false });
 }
 
 export function normalizePanelSectionLayout(value: unknown): PanelSectionSlot[] {
@@ -279,7 +285,7 @@ export function normalizePanelSectionLayout(value: unknown): PanelSectionSlot[] 
 		if (seen.has(id)) {
 			continue;
 		}
-		insertLegacyHiddenSection(result, id);
+		insertMissingSection(result, id);
 		seen.add(id);
 	}
 	return result;

@@ -1,6 +1,6 @@
 {
   "name": "ag-usage",
-  "version": "2.4.2",
+  "version": "2.5.0",
   "displayName": "AG Usage",
   "description": "Track usage of Antigravity AI models",
   "author": "Cristian Militaru",
@@ -152,6 +152,11 @@
           "default": false,
           "description": "Show time remaining until weekly reset next to the weekly quota percentage in the status bar (e.g. (49% 1d 2h))."
         },
+        "ag-usage.tooltipResetTimeline": {
+          "type": "boolean",
+          "default": true,
+          "description": "Show the weekly reset timeline in the status bar tooltip."
+        },
         "ag-usage.notifyOnFullQuota": {
           "type": "boolean",
           "default": false,
@@ -223,6 +228,21 @@
           "default": true,
           "description": "Enable tracking of quota usage history over time."
         },
+        "ag-usage.historyLimitDisplay": {
+          "type": "string",
+          "default": "both",
+          "enum": [
+            "5h",
+            "weekly",
+            "both"
+          ],
+          "enumDescriptions": [
+            "Show only 5-hour quota history entries",
+            "Show only weekly quota history entries",
+            "Show both 5-hour and weekly quota history entries"
+          ],
+          "description": "Which quota limit windows to display in the history chart and editor tab."
+        },
         "ag-usage.enablePublicStatus": {
           "type": "boolean",
           "default": true,
@@ -239,12 +259,14 @@
               "resets",
               "models",
               "activity",
+              "globalResets",
               "!plan",
               "!health",
               "!quotas",
               "!resets",
               "!models",
-              "!activity"
+              "!activity",
+              "!globalResets"
             ]
           },
           "default": [
@@ -253,7 +275,8 @@
             "quotas",
             "resets",
             "models",
-            "activity"
+            "activity",
+            "globalResets"
           ],
           "uniqueItems": true,
           "description": "Dashboard section order. Prefix a section with ! to hide it in place (for example !health)."
@@ -310,11 +333,11 @@
   "devDependencies": {
     "@eslint/js": "^10.0.1",
     "@resvg/resvg-js": "^2.6.2",
-    "@types/node": "^26.6.6",
+    "@types/node": "^26.6.11",
     "@types/vscode": "^1.107.0",
     "esbuild": "^0.28.2",
-    "eslint": "^10.15.0",
+    "eslint": "^10.16.0",
     "typescript": "^6.0.3",
-    "typescript-eslint": "^8.73.0"
+    "typescript-eslint": "^8.75.0"
   }
 }

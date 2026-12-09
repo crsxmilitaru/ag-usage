@@ -18,7 +18,7 @@ import { isAntigravityIde } from '../environment';
 import { getAbsoluteTimeFormat, resolveLocale } from '../formatter';
 import { QuotaHistory } from '../history';
 import { SupportBannerState } from '../supportBanner';
-import { AbsoluteTimeFormat, ModelUsageSummary, PublicServiceStatus, ServiceStatus, UsageStatistics } from '../types';
+import { AbsoluteTimeFormat, GlobalResetsData, HistoryLimitDisplayMode, ModelUsageSummary, PublicServiceStatus, ServiceStatus, UsageStatistics } from '../types';
 import {
 	escapeHtml,
 	getErrorMessage,
@@ -26,7 +26,7 @@ import {
 	normalizeRefreshIntervalSeconds,
 	PanelSectionSlot
 } from '../utils';
-import { buildQuotaCards, buildTopRow } from './cards';
+import { buildHistoryPanelBody, buildQuotaCards, buildTopRow } from './cards';
 import {
 	buildCustomTooltipElement,
 	buildErrorBanner,
@@ -36,9 +36,10 @@ import {
 	buildNotFoundScreen,
 	buildSupportBanner
 } from './screens';
-import { getPanelScript } from './script';
+import { getHistoryPanelScript, getPanelScript } from './script';
 import {
 	buildSettingsView,
+	normalizeHistoryLimitDisplay,
 	PanelSettingsState,
 	readPanelSettings,
 	resetAllPanelSettings,
@@ -48,17 +49,57 @@ import {
 import { getSettingsScript } from './settingsScript';
 import { getSettingsStyles } from './settingsStyles';
 import { getPanelStyles } from './styles';
-import { buildHeatmapSection, buildModelUsageSection, buildPublicHealthChart, buildResetCalendarSection } from './widgets';
+import { buildGlobalResetsSection, buildHeatmapSection, buildModelUsageSection, buildPublicHealthChart, buildResetCalendarSection } from './widgets';
+
+interface CalendarMonthState {
+	month: number;
+	year: number;
+	navigated: boolean;
+}
+
+function createCurrentMonthState(): CalendarMonthState {
+	const now = new Date();
+	return {
+		month: now.getMonth(),
+		year: now.getFullYear(),
+		navigated: false
+	};
+}
+
+function syncMonthStateToCurrent(state: CalendarMonthState): void {
+	if (state.navigated) { return; }
+	const now = new Date();
+	state.month = now.getMonth();
+	state.year = now.getFullYear();
+}
+
+function shiftMonthState(state: CalendarMonthState, delta: number): void {
+	syncMonthStateToCurrent(state);
+	state.month += delta;
+	if (state.month < 0) {
+		state.month = 11;
+		state.year--;
+	} else if (state.month > 11) {
+		state.month = 0;
+		state.year++;
+	}
+	const now = new Date();
+	state.navigated = state.month !== now.getMonth() || state.year !== now.getFullYear();
+}
 
 interface PanelBuildContext {
 	statsData: UsageStatistics | null;
 	history: QuotaHistory;
+	historyLimitDisplay: HistoryLimitDisplayMode;
 	heatmapMonth: number;
 	heatmapYear: number;
+	globalResetsMonth: number;
+	globalResetsYear: number;
 	locale?: string;
 	timeFormat: AbsoluteTimeFormat;
 	publicServiceStatus: PublicServiceStatus | null;
 	modelUsage: ModelUsageSummary | null;
+	globalResets: GlobalResetsData | null;
 }
 
 interface PanelRenderOptions {
@@ -79,7 +120,11 @@ function buildPanelSectionContent(id: PanelSectionId, ctx: PanelBuildContext): s
 		case 'health':
 			return buildPublicHealthChart(ctx.publicServiceStatus, ctx.locale, ctx.timeFormat);
 		case 'quotas': {
-			const cards = buildQuotaCards(ctx.statsData, ctx.history, ctx.locale, ctx.timeFormat);
+			const cards = buildQuotaCards(ctx.statsData, ctx.history, {
+				locale: ctx.locale,
+				timeFormat: ctx.timeFormat,
+				historyLimitDisplay: ctx.historyLimitDisplay
+			});
 			if (!cards) { return ''; }
 			return `<div class="section"><div class="quota-grid">${cards}</div></div>`;
 		}
@@ -89,6 +134,8 @@ function buildPanelSectionContent(id: PanelSectionId, ctx: PanelBuildContext): s
 			return buildModelUsageSection(ctx.modelUsage);
 		case 'activity':
 			return buildHeatmapSection(ctx.history.getDailyUsage(), ctx.heatmapMonth, ctx.heatmapYear, ctx.locale);
+		case 'globalResets':
+			return buildGlobalResetsSection(ctx.globalResets?.announcements ?? [], ctx.globalResetsMonth, ctx.globalResetsYear, ctx.locale);
 		default:
 			return '';
 	}
@@ -150,6 +197,11 @@ function buildSettingsHtml(settings: PanelSettingsState): string {
 	return `<!DOCTYPE html><html lang="en"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1.0"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'nonce-${nonce}';"><title>AG Usage Settings</title><style>${getPanelStyles()}${getSettingsStyles()}</style></head><body>${buildSettingsView(settings)}<script nonce="${nonce}">${getSettingsScript(settings)}</script></body></html>`;
 }
 
+function buildHistoryPanelHtml(category: string, bodyContent: string): string {
+	const nonce = crypto.randomBytes(16).toString('base64');
+	return `<!DOCTYPE html><html lang="en"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1.0"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'nonce-${nonce}';"><title>${escapeHtml(category)} History</title><style>${getPanelStyles()}</style></head><body class="history-page-body">${bodyContent}<script nonce="${nonce}">${getHistoryPanelScript()}</script></body></html>`;
+}
+
 export class UsageViewProvider implements vscode.WebviewViewProvider {
 	public static readonly viewType = 'ag-usage.sidebarPanel';
 	private view?: vscode.WebviewView;
@@ -159,10 +211,10 @@ export class UsageViewProvider implements vscode.WebviewViewProvider {
 	private lastErrorMessage: string | null = null;
 	private publicServiceStatus: PublicServiceStatus | null = null;
 	private modelUsage: ModelUsageSummary | null = null;
+	private globalResets: GlobalResetsData | null = null;
 	private lastUpdatedAt: number = Date.now();
-	private heatmapMonth: number = new Date().getMonth();
-	private heatmapYear: number = new Date().getFullYear();
-	private heatmapNavigated = false;
+	private heatmapCalendar: CalendarMonthState = createCurrentMonthState();
+	private globalResetsCalendar: CalendarMonthState = createCurrentMonthState();
 	private settingsOpen = false;
 	private readonly supportBanner: SupportBannerState;
 	private renderedMode: 'dashboard' | 'settings' | null = null;
@@ -170,6 +222,8 @@ export class UsageViewProvider implements vscode.WebviewViewProvider {
 	private settingsMutationQueue: Promise<void> = Promise.resolve();
 	private pendingSettingsMutations = 0;
 	private viewDisposables: vscode.Disposable[] = [];
+	private historyPanels = new Map<string, vscode.WebviewPanel>();
+	private historyPanelBodyCache = new Map<string, string>();
 	public onHistoryChanged?: (history: QuotaHistory) => void;
 	public onDidBecomeVisible?: () => void;
 	public log?: (message: string, error?: unknown) => void;
@@ -222,9 +276,11 @@ export class UsageViewProvider implements vscode.WebviewViewProvider {
 			const command = message.command;
 			if (command === 'clearHistory') {
 				if (this.quotaHistory && typeof message.category === 'string' && message.category.length < 100) {
-					this.quotaHistory.clearCategory(message.category);
-					this.onHistoryChanged?.(this.quotaHistory);
-					this.updateView();
+					this.clearCategoryHistory(message.category);
+				}
+			} else if (command === 'openHistoryPanel') {
+				if (typeof message.category === 'string' && message.category.length > 0 && message.category.length < 100) {
+					this.openHistoryPanel(message.category);
 				}
 			} else if (command === 'retry') {
 				void vscode.commands.executeCommand(REFRESH_COMMAND);
@@ -247,9 +303,15 @@ export class UsageViewProvider implements vscode.WebviewViewProvider {
 			} else if (command === 'openAntigravitySettings') {
 				void vscode.commands.executeCommand(OPEN_MODELS_SETTINGS_COMMAND);
 			} else if (command === 'prevMonth') {
-				this.shiftHeatmapMonth(-1);
+				this.shiftCalendarMonth(this.heatmapCalendar, -1);
 			} else if (command === 'nextMonth') {
-				this.shiftHeatmapMonth(1);
+				this.shiftCalendarMonth(this.heatmapCalendar, 1);
+			} else if (command === 'prevGlobalResetMonth') {
+				this.shiftCalendarMonth(this.globalResetsCalendar, -1);
+			} else if (command === 'nextGlobalResetMonth') {
+				this.shiftCalendarMonth(this.globalResetsCalendar, 1);
+			} else if (command === 'openExternalUrl' && typeof message.url === 'string' && message.url.startsWith('https://')) {
+				void this.openExternalLink(message.url, 'Failed to open external link');
 			} else if (command === 'closeSettings') {
 				this.setSettingsOpen(false, true);
 			} else if (command === 'openVsCodeSettings') {
@@ -273,26 +335,9 @@ export class UsageViewProvider implements vscode.WebviewViewProvider {
 		}
 	}
 
-	private shiftHeatmapMonth(delta: number): void {
-		this.syncHeatmapToCurrentMonth();
-		this.heatmapMonth += delta;
-		if (this.heatmapMonth < 0) {
-			this.heatmapMonth = 11;
-			this.heatmapYear--;
-		} else if (this.heatmapMonth > 11) {
-			this.heatmapMonth = 0;
-			this.heatmapYear++;
-		}
-		const now = new Date();
-		this.heatmapNavigated = this.heatmapMonth !== now.getMonth() || this.heatmapYear !== now.getFullYear();
+	private shiftCalendarMonth(calendar: CalendarMonthState, delta: number): void {
+		shiftMonthState(calendar, delta);
 		this.updateView();
-	}
-
-	private syncHeatmapToCurrentMonth(): void {
-		if (this.heatmapNavigated) { return; }
-		const now = new Date();
-		this.heatmapMonth = now.getMonth();
-		this.heatmapYear = now.getFullYear();
 	}
 
 	private notifyVisible(): void {
@@ -346,13 +391,17 @@ export class UsageViewProvider implements vscode.WebviewViewProvider {
 		publicServiceStatus: PublicServiceStatus | null = null,
 		modelUsage: ModelUsageSummary | null = null,
 		errorMessage?: string | null,
-		updatedAt?: number
+		updatedAt?: number,
+		globalResets?: GlobalResetsData | null
 	): void {
 		this.lastStatsData = statsData;
 		this.quotaHistory = history;
 		this.lastServiceStatus = serviceStatus;
 		this.publicServiceStatus = publicServiceStatus;
 		this.modelUsage = modelUsage;
+		if (globalResets !== undefined) {
+			this.globalResets = globalResets;
+		}
 		if (typeof updatedAt === 'number' && Number.isFinite(updatedAt) && updatedAt > 0) {
 			this.lastUpdatedAt = updatedAt;
 		} else if (serviceStatus !== 'loading' && serviceStatus !== 'disconnected' && serviceStatus !== 'not-found' && statsData !== null) {
@@ -365,6 +414,80 @@ export class UsageViewProvider implements vscode.WebviewViewProvider {
 		}
 		if (this.view && !this.settingsOpen) {
 			this.updateView();
+		}
+		this.refreshHistoryPanels();
+	}
+
+	private clearCategoryHistory(category: string): void {
+		if (!this.quotaHistory) { return; }
+		this.quotaHistory.clearCategory(category);
+		this.onHistoryChanged?.(this.quotaHistory);
+		this.updateView();
+		this.refreshHistoryPanels();
+	}
+
+	private openHistoryPanel(category: string): void {
+		const existing = this.historyPanels.get(category);
+		if (existing) {
+			this.renderHistoryPanel(category, existing);
+			existing.reveal(existing.viewColumn ?? vscode.ViewColumn.Active);
+			return;
+		}
+
+		const panel = vscode.window.createWebviewPanel(
+			'ag-usage.history',
+			`${category} History — AG Usage`,
+			vscode.ViewColumn.Active,
+			{ enableScripts: true, localResourceRoots: [] }
+		);
+
+		this.historyPanels.set(category, panel);
+		panel.webview.onDidReceiveMessage((rawMessage: unknown) => {
+			if (!rawMessage || typeof rawMessage !== 'object') { return; }
+			const message = rawMessage as Record<string, unknown>;
+			if (message.command === 'clearHistory' && typeof message.category === 'string' && message.category.length < 100) {
+				this.clearCategoryHistory(message.category);
+			}
+		});
+		panel.onDidDispose(() => {
+			if (this.historyPanels.get(category) === panel) {
+				this.historyPanels.delete(category);
+				this.historyPanelBodyCache.delete(category);
+			}
+		});
+
+		this.renderHistoryPanel(category, panel);
+	}
+
+	private renderHistoryPanel(category: string, panel: vscode.WebviewPanel): void {
+		if (!this.quotaHistory) { return; }
+		try {
+			const config = vscode.workspace.getConfiguration(CONFIG_NAMESPACE);
+			const locale = resolveLocale(config.get<string>('dateFormatLocale', 'default'));
+			const timeFormat = getAbsoluteTimeFormat();
+			const historyLimitDisplay = normalizeHistoryLimitDisplay(config.get<string>('historyLimitDisplay', 'both'));
+			const group = this.lastStatsData?.groups[category];
+			const body = buildHistoryPanelBody(category, group, this.quotaHistory, {
+				locale,
+				timeFormat,
+				historyLimitDisplay
+			});
+			if (this.historyPanelBodyCache.get(category) === body) {
+				return;
+			}
+			this.historyPanelBodyCache.set(category, body);
+			panel.webview.html = buildHistoryPanelHtml(category, body);
+		} catch (error) {
+			const message = getErrorMessage(error);
+			this.log?.('Failed to render history panel', error);
+			this.historyPanelBodyCache.delete(category);
+			panel.webview.html = buildFallbackErrorHtml(message);
+		}
+	}
+
+	public refreshHistoryPanels(): void {
+		for (const [category, panel] of this.historyPanels.entries()) {
+			this.renderHistoryPanel(category, panel);
 		}
 	}
 
@@ -387,14 +510,16 @@ export class UsageViewProvider implements vscode.WebviewViewProvider {
 			return;
 		}
 		if (!this.quotaHistory) { return; }
-		this.syncHeatmapToCurrentMonth();
+		syncMonthStateToCurrent(this.heatmapCalendar);
+		syncMonthStateToCurrent(this.globalResetsCalendar);
 		const config = vscode.workspace.getConfiguration(CONFIG_NAMESPACE);
 		const locale = resolveLocale(config.get<string>('dateFormatLocale', 'default'));
 		const timeFormat = getAbsoluteTimeFormat();
 		const refreshInterval = config.get<number>('refreshInterval', DEFAULT_REFRESH_INTERVAL);
 		const liveSync = config.get<boolean>('liveSync', DEFAULT_LIVE_SYNC);
 		const panelSections = normalizePanelSectionLayout(config.get<unknown>('panelSections'));
-		const ctx = this.getPanelBuildContext(locale, timeFormat);
+		const historyLimitDisplay = normalizeHistoryLimitDisplay(config.get<string>('historyLimitDisplay', 'both'));
+		const ctx = this.getPanelBuildContext(locale, timeFormat, historyLimitDisplay);
 
 		try {
 			this.view.webview.html = buildPanelHtml({
@@ -492,16 +617,24 @@ export class UsageViewProvider implements vscode.WebviewViewProvider {
 		});
 	}
 
-	private getPanelBuildContext(locale: string | undefined, timeFormat: AbsoluteTimeFormat): PanelBuildContext {
+	private getPanelBuildContext(
+		locale: string | undefined,
+		timeFormat: AbsoluteTimeFormat,
+		historyLimitDisplay: HistoryLimitDisplayMode
+	): PanelBuildContext {
 		return {
 			statsData: this.lastStatsData,
 			history: this.quotaHistory!,
-			heatmapMonth: this.heatmapMonth,
-			heatmapYear: this.heatmapYear,
+			historyLimitDisplay,
+			heatmapMonth: this.heatmapCalendar.month,
+			heatmapYear: this.heatmapCalendar.year,
+			globalResetsMonth: this.globalResetsCalendar.month,
+			globalResetsYear: this.globalResetsCalendar.year,
 			locale,
 			timeFormat,
 			publicServiceStatus: this.publicServiceStatus,
-			modelUsage: this.modelUsage
+			modelUsage: this.modelUsage,
+			globalResets: this.globalResets
 		};
 	}
 
@@ -513,6 +646,11 @@ export class UsageViewProvider implements vscode.WebviewViewProvider {
 	public dispose(): void {
 		this.setSettingsOpen(false, false);
 		this.disposeViewListeners();
+		for (const panel of this.historyPanels.values()) {
+			panel.dispose();
+		}
+		this.historyPanels.clear();
+		this.historyPanelBodyCache.clear();
 		this.view = undefined;
 		this.renderedMode = null;
 		this.notifiedVisible = false;

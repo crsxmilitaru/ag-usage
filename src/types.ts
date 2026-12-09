@@ -54,6 +54,20 @@ export interface DailyUsageEntry {
 	consumed: number;
 }
 
+export type GlobalResetAnnouncementType = 'reset' | 'limit';
+
+export interface GlobalResetAnnouncement {
+	date: string;
+	type: GlobalResetAnnouncementType;
+	text: string;
+	url?: string;
+}
+
+export interface GlobalResetsData {
+	updatedAt: string;
+	announcements: GlobalResetAnnouncement[];
+}
+
 export type ProcessId = number;
 
 export interface ProcessInfo {
@@ -67,6 +81,10 @@ export type StatusBarDisplayItem = 'gemini' | 'other' | 'average' | 'total';
 export type StatusBarDisplayMode = StatusBarDisplayItem | 'all';
 
 export type StatusBarLimitDisplayMode = '5h' | 'weekly' | 'both' | 'only5h';
+
+export type HistoryLimitWindow = '5h' | 'weekly';
+
+export type HistoryLimitDisplayMode = '5h' | 'weekly' | 'both';
 
 export type ResetTimeDisplayMode = 'relative' | 'absolute' | 'both';
 

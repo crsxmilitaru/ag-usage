@@ -7,3 +7,7 @@ src/*.js
 Thumbs.db
 dev
 .idea
+.env
+worker/node_modules
+worker/.wrangler
+worker/.dev.vars

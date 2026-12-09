@@ -14,10 +14,13 @@ export const CLOSE_PANEL_SETTINGS_COMMAND = 'ag-usage.closePanelSettings';
 export const PANEL_SETTINGS_OPEN_CONTEXT = 'ag-usage.panelSettingsOpen';
 
 export const GLOBAL_STATE_KEYS = {
-	QUOTA_HISTORY: 'quotaHistory',
-	DAILY_USAGE: 'quotaDailyUsage',
-	SUPPORT_BANNER: 'supportBanner'
+	SUPPORT_BANNER: 'supportBanner',
+	GLOBAL_RESETS_CACHE: 'globalResetsCache'
 } as const;
+
+export const HISTORY_STORAGE_DIR_NAME = 'ag-usage';
+export const HISTORY_STORAGE_FILE_NAME = 'history.json';
+export const HISTORY_WATCH_DEBOUNCE_MS = 250;
 
 export const MS_PER_SECOND = 1000;
 export const MS_PER_MINUTE = 60000;
@@ -40,6 +43,7 @@ export const CACHE_TTL_MS = 300000;
 export const REQUEST_TIMEOUT_MS = 5000;
 export const RETRY_DELAY_MS = 150;
 export const HISTORY_MERGE_WINDOW_MS = 5 * MS_PER_MINUTE;
+export const HISTORY_JITTER_TOLERANCE = 0.01;
 export const CONVERSATION_WATCH_DEBOUNCE_MS = 2000;
 export const CONVERSATION_WATCH_MAX_WAIT_MS = 15000;
 export const FOCUS_REFRESH_COOLDOWN_MS = 5000;
@@ -52,6 +56,7 @@ export const FAILED_REFRESH_DELAY_MS = 5000;
 export const MAX_FAILED_REFRESH_DELAY_MS = 60000;
 export const PUBLIC_STATUS_REFRESH_INTERVAL_MS = 5 * MS_PER_MINUTE;
 export const MODEL_USAGE_REFRESH_INTERVAL_MS = 5 * MS_PER_MINUTE;
+export const GLOBAL_RESETS_REFRESH_INTERVAL_MS = 30 * MS_PER_MINUTE;
 
 export const MAX_PID_32BIT_SIGNED = 0x7FFFFFFF;
 export const MIN_PORT = 1;
@@ -64,6 +69,7 @@ export const SUPPORT_BANNER_MIN_PANEL_OPENS = 3;
 
 export const STATUSGATOR_SERVICE_URL = 'https://statusgator.com/services/google-antigravity';
 export const GITHUB_REPO_URL = 'https://github.com/crsxmilitaru/ag-usage';
+export const GLOBAL_RESETS_DATA_URL = 'https://ag-usage-global-resets.crsxmilitaru.workers.dev/global-resets.json';
 export const GITHUB_ISSUES_URL = `${GITHUB_REPO_URL}/issues`;
 export const VSCODE_MARKETPLACE_REVIEW_URL = 'https://marketplace.visualstudio.com/items?itemName=crsx.ag-usage&ssr=false#review-details';
 export const OPENVSX_REVIEW_URL = 'https://open-vsx.org/extension/crsx/ag-usage/reviews';
@@ -160,7 +166,7 @@ export const BUCKET_OPACITY = {
 	weeklyBorder: 0.4
 } as const;
 
-export const PANEL_SECTION_IDS = ['plan', 'health', 'quotas', 'resets', 'models', 'activity'] as const;
+export const PANEL_SECTION_IDS = ['plan', 'health', 'quotas', 'resets', 'models', 'activity', 'globalResets'] as const;
 export type PanelSectionId = typeof PANEL_SECTION_IDS[number];
 export const PANEL_SECTION_LABELS: Record<PanelSectionId, string> = {
 	plan: 'Plan and credits',
@@ -168,5 +174,6 @@ export const PANEL_SECTION_LABELS: Record<PanelSectionId, string> = {
 	quotas: 'Quota cards',
 	resets: 'Reset timeline',
 	models: 'Most used models',
-	activity: 'Usage activity'
+	activity: 'Usage activity',
+	globalResets: 'Global resets'
 };

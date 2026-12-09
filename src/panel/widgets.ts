@@ -1,36 +1,17 @@
 import {
 	CATEGORY_NAMES,
-	CATEGORY_ORDER,
 	MODEL_USAGE_COLLAPSED_ROWS,
 	MS_PER_DAY,
-	MS_PER_HOUR,
 	STATUSGATOR_SERVICE_URL
 } from '../constants';
-import { formatFullTimestamp, formatLocalDate, formatQuotaPercent, formatRelativeTime } from '../formatter';
-import { AbsoluteTimeFormat, DailyUsageEntry, ModelUsageEntry, ModelUsageSummary, PublicServiceStatus, UsageStatistics } from '../types';
-import { determineCategory, escapeHtml, isNotStartedQuota } from '../utils';
+import { formatFullTimestamp, formatLocalDate, formatRelativeTime } from '../formatter';
+import {
+	buildResetTimelineModel,
+	formatShortWeekday
+} from '../timeline';
+import { AbsoluteTimeFormat, DailyUsageEntry, GlobalResetAnnouncement, ModelUsageEntry, ModelUsageSummary, PublicServiceStatus, UsageStatistics } from '../types';
+import { determineCategory, escapeHtml } from '../utils';
 import { ARROW_RIGHT_SVG, buildTooltipAttrs } from './screens';
-
-const RESET_CALENDAR_MAX_DAYS = 8;
-const RESET_CALENDAR_CLUSTER_PCT = 3;
-const RESET_CALENDAR_CLUSTER_OFFSET_PX = 7;
-const RESET_CALENDAR_RIGHT_CLUSTER_STEP_PCT = 5;
-const RESET_CALENDAR_WEEKLY_FALLBACK_MS = 18 * MS_PER_HOUR;
-
-interface ResetCalendarEvent {
-	id?: string;
-	label: string;
-	category: string;
-	resetTime: number;
-	colorVar: string;
-	categoryClass: string;
-}
-
-interface ResetCalendarLabelCell {
-	events: ResetCalendarEvent[];
-	span: number;
-	align: 'center' | 'start' | 'end';
-}
 
 function getPublicHealthColor(status: 0 | 1 | 2): string {
 	if (status === 2) { return '#fd5e53'; }
@@ -85,112 +66,6 @@ export function buildPublicHealthChart(
 	return `<div class="public-health-section"><div class="public-health-header"><div class="public-health-title">Service health</div><div class="public-health-time">24h</div></div><div class="public-health-chart"><svg viewBox="0 0 ${width} ${height}" preserveAspectRatio="none" role="img" aria-label="Google Antigravity service health over the last 24 hours">${gridHtml}${barsHtml}</svg><a class="public-health-chart-overlay card-action-overlay" href="${escapeHtml(statusUrl)}"><span>Public status</span>${ARROW_RIGHT_SVG}</a></div><div class="public-health-legend"><span><i class="health-dot health-up"></i>Service up</span><span><i class="health-dot health-warn"></i>Possible outage</span><span><i class="health-dot health-down"></i>Likely outage</span></div></div>`;
 }
 
-function getLocalDayStart(timestamp: number): number {
-	const date = new Date(timestamp);
-	date.setHours(0, 0, 0, 0);
-	return date.getTime();
-}
-
-function addLocalDays(dayStart: number, days: number): number {
-	const date = new Date(dayStart);
-	date.setDate(date.getDate() + days);
-	return date.getTime();
-}
-
-function getResetCalendarDayCount(todayStart: number, events: ResetCalendarEvent[]): number {
-	const lastReset = events.reduce((max, event) => Math.max(max, event.resetTime), todayStart);
-	let neededDays = 1;
-	while (neededDays < RESET_CALENDAR_MAX_DAYS && lastReset >= addLocalDays(todayStart, neededDays)) {
-		neededDays++;
-	}
-	return neededDays;
-}
-
-function buildResetCalendarLabelCells(eventsByDay: ResetCalendarEvent[][]): ResetCalendarLabelCell[] {
-	const dayCount = eventsByDay.length;
-	const spans = new Map<number, { events: ResetCalendarEvent[]; end: number; align: 'center' | 'start' | 'end' }>();
-
-	for (let d = 0; d < dayCount; d++) {
-		if (eventsByDay[d].length <= 1) {
-			continue;
-		}
-
-		let leftEmpty = 0;
-		let leftIdx = d - 1;
-		while (leftIdx >= 0 && eventsByDay[leftIdx].length === 0) {
-			leftEmpty++;
-			leftIdx--;
-		}
-		if (leftIdx >= 0 && eventsByDay[leftIdx].length > 1) {
-			leftEmpty = Math.ceil(leftEmpty / 2);
-		}
-
-		let rightEmpty = 0;
-		let rightIdx = d + 1;
-		while (rightIdx < dayCount && eventsByDay[rightIdx].length === 0) {
-			rightEmpty++;
-			rightIdx++;
-		}
-		if (rightIdx < dayCount && eventsByDay[rightIdx].length > 1) {
-			rightEmpty = Math.floor(rightEmpty / 2);
-		}
-
-		const symReach = Math.min(leftEmpty, rightEmpty);
-		const symSpan = 1 + 2 * symReach;
-		const rightSpan = 1 + rightEmpty;
-		const leftSpan = 1 + leftEmpty;
-
-		if (symReach > 0 && symSpan >= rightSpan && symSpan >= leftSpan) {
-			spans.set(d - symReach, { events: eventsByDay[d], end: d + symReach, align: 'center' });
-		} else if (rightEmpty > 0 && rightSpan >= leftSpan) {
-			spans.set(d, { events: eventsByDay[d], end: d + rightEmpty, align: 'start' });
-		} else if (leftEmpty > 0) {
-			spans.set(d - leftEmpty, { events: eventsByDay[d], end: d, align: 'end' });
-		}
-	}
-
-	const labelCells: ResetCalendarLabelCell[] = [];
-	for (let d = 0; d < dayCount; d++) {
-		const expanded = spans.get(d);
-		if (expanded) {
-			labelCells.push({ events: expanded.events, span: expanded.end - d + 1, align: expanded.align });
-			d = expanded.end;
-		} else {
-			labelCells.push({ events: eventsByDay[d], span: 1, align: 'center' });
-		}
-	}
-	return labelCells;
-}
-
-function resetCalendarTimePosition(time: number, dayStarts: number[]): number {
-	const dayCount = dayStarts.length - 1;
-	if (time <= dayStarts[0]) {
-		return 0;
-	}
-	for (let i = 0; i < dayCount; i++) {
-		const start = dayStarts[i];
-		const end = dayStarts[i + 1];
-		if (time < end) {
-			return ((i + (time - start) / (end - start)) / dayCount) * 100;
-		}
-	}
-	return 100;
-}
-
-function getCategoryStyleMeta(category: string): { colorVar: string; categoryClass: string } {
-	if (category === CATEGORY_NAMES.GEMINI) {
-		return { colorVar: 'var(--models-gemini)', categoryClass: 'category-gemini' };
-	}
-	if (category === CATEGORY_NAMES.OTHER) {
-		return { colorVar: 'var(--models-other)', categoryClass: 'category-other' };
-	}
-	return { colorVar: 'var(--text-secondary)', categoryClass: 'category-default' };
-}
-
-function formatShortWeekday(date: Date, locale?: string): string {
-	return new Intl.DateTimeFormat(locale, { weekday: 'short' }).format(date).replace('.', '');
-}
-
 function getMondayBasedWeekdayLabels(locale?: string): string[] {
 	const monday = new Date(2024, 0, 1);
 	return Array.from({ length: 7 }, (_, i) => {
@@ -200,83 +75,18 @@ function getMondayBasedWeekdayLabels(locale?: string): string[] {
 	});
 }
 
-function collectWeeklyResetEvents(statsData: UsageStatistics | null, now: number = Date.now()): ResetCalendarEvent[] {
-	const groups = statsData?.groups ?? {};
-	const events: ResetCalendarEvent[] = [];
-
-	for (const category of CATEGORY_ORDER) {
-		const group = groups[category];
-		if (!group) {
-			continue;
-		}
-
-		const styleMeta = getCategoryStyleMeta(category);
-		const weeklyBuckets = (group.buckets ?? []).filter(bucket => bucket.window.toLowerCase() === 'weekly');
-
-		if (weeklyBuckets.length > 0) {
-			for (const bucket of weeklyBuckets) {
-				if (bucket.resetTime === null || !Number.isFinite(bucket.resetTime) || bucket.resetTime <= now) {
-					continue;
-				}
-				const resetMs = bucket.resetTime - now;
-				const bucketPct = formatQuotaPercent(bucket.quota);
-				if (isNotStartedQuota(bucketPct, resetMs)) {
-					continue;
-				}
-				const label = weeklyBuckets.length > 1
-					? `${category} · ${bucket.displayName}`
-					: category;
-				events.push({
-					label,
-					category,
-					resetTime: bucket.resetTime,
-					...styleMeta
-				});
-			}
-			continue;
-		}
-
-		if (typeof group.resetTime !== 'number' || !Number.isFinite(group.resetTime) || group.resetTime <= now) {
-			continue;
-		}
-		const resetMs = group.resetTime - now;
-		if (resetMs <= RESET_CALENDAR_WEEKLY_FALLBACK_MS) {
-			continue;
-		}
-		const pct = formatQuotaPercent(group.quota);
-		if (isNotStartedQuota(pct, resetMs)) {
-			continue;
-		}
-		events.push({
-			label: category,
-			category,
-			resetTime: group.resetTime,
-			...styleMeta
-		});
-	}
-
-	events.sort((a, b) => a.resetTime - b.resetTime);
-	events.forEach((event, idx) => {
-		event.id = `reset-evt-${idx}`;
-	});
-	return events;
-}
-
 export function buildResetCalendarSection(
 	statsData: UsageStatistics | null,
 	locale: string | undefined,
 	timeFormat: AbsoluteTimeFormat
 ): string {
 	const now = Date.now();
-	const events = collectWeeklyResetEvents(statsData, now);
-	if (events.length === 0) {
+	const model = buildResetTimelineModel(statsData, now);
+	if (!model) {
 		return '';
 	}
 
-	const todayStart = getLocalDayStart(now);
-	const dayCount = getResetCalendarDayCount(todayStart, events);
-	const dayStarts = Array.from({ length: dayCount + 1 }, (_, i) => addLocalDays(todayStart, i));
-	const nowPct = resetCalendarTimePosition(now, dayStarts);
+	const { events, dayCount, dayStarts, nowPct, eventsByDay, labelCells, dotClusters } = model;
 
 	const whenFormat = new Intl.DateTimeFormat(locale, {
 		weekday: 'short',
@@ -286,18 +96,6 @@ export function buildResetCalendarSection(
 		minute: '2-digit',
 		hour12: timeFormat === '12h'
 	});
-
-	const eventsByDay: ResetCalendarEvent[][] = Array.from({ length: dayCount }, () => []);
-	for (const event of events) {
-		let dayIndex = dayCount - 1;
-		for (let i = 0; i < dayCount; i++) {
-			if (event.resetTime >= dayStarts[i] && event.resetTime < dayStarts[i + 1]) {
-				dayIndex = i;
-				break;
-			}
-		}
-		eventsByDay[dayIndex].push(event);
-	}
 
 	const daysHtml = dayStarts.slice(0, dayCount).map((dayStart, i) => {
 		const dayEvents = eventsByDay[i];
@@ -312,8 +110,6 @@ export function buildResetCalendarSection(
 		const name = formatShortWeekday(date, locale);
 		return `<div class="${classes.join(' ')}"><span class="reset-calendar-day-name">${escapeHtml(name)}</span><span class="reset-calendar-day-num">${date.getDate()}</span></div>`;
 	}).join('');
-
-	const labelCells = buildResetCalendarLabelCells(eventsByDay);
 
 	const labelsHtml = labelCells.map(({ events: cellEvents, span, align }) => {
 		const labels = cellEvents.map(event => {
@@ -341,20 +137,8 @@ export function buildResetCalendarSection(
 		`<div class="reset-calendar-sep" style="left:${((i + 1) / dayCount) * 100}%"></div>`
 	).join('');
 
-	const dotClusters: Array<Array<{ event: ResetCalendarEvent; leftPct: number }>> = [];
-	for (const event of events) {
-		const leftPct = resetCalendarTimePosition(event.resetTime, dayStarts);
-		const currentCluster = dotClusters[dotClusters.length - 1];
-		if (currentCluster && leftPct - currentCluster[0].leftPct < RESET_CALENDAR_CLUSTER_PCT) {
-			currentCluster.push({ event, leftPct });
-		} else {
-			dotClusters.push([{ event, leftPct }]);
-		}
-	}
-
-	const dotsHtml = dotClusters.flatMap(cluster => {
-		const growLeft = cluster.length > 1 && cluster[0].leftPct > 100 - (cluster.length - 1) * RESET_CALENDAR_RIGHT_CLUSTER_STEP_PCT;
-		return cluster.map(({ event, leftPct }, clusterIndex) => {
+	const dotsHtml = dotClusters.flatMap(cluster =>
+		cluster.map(({ event, leftPct, offsetPx }) => {
 			const timeStr = whenFormat.format(new Date(event.resetTime));
 			const relStr = formatRelativeTime(event.resetTime - now);
 			const tooltipAttrs = buildTooltipAttrs({
@@ -364,11 +148,9 @@ export function buildResetCalendarSection(
 				content: `${timeStr} · Weekly reset`
 			});
 			const resetIdAttr = event.id ? ` data-reset-id="${escapeHtml(event.id)}"` : '';
-			const offsetIndex = growLeft ? clusterIndex - (cluster.length - 1) : clusterIndex;
-			const offset = offsetIndex * RESET_CALENDAR_CLUSTER_OFFSET_PX;
-			return `<div class="reset-calendar-dot ${event.categoryClass}" style="left:${leftPct}%;--dot-offset:${offset}px"${resetIdAttr} data-reset-time="${event.resetTime}" ${tooltipAttrs} tabindex="0"></div>`;
-		});
-	}).join('');
+			return `<div class="reset-calendar-dot ${event.categoryClass}" style="left:${leftPct}%;--dot-offset:${offsetPx}px"${resetIdAttr} data-reset-time="${event.resetTime}" ${tooltipAttrs} tabindex="0"></div>`;
+		})
+	).join('');
 
 	const nextText = formatRelativeTime(events[0].resetTime - now);
 	const nowTooltipAttrs = buildTooltipAttrs({
@@ -381,21 +163,16 @@ export function buildResetCalendarSection(
 	return `<div class="reset-calendar-section"><div class="reset-calendar-header"><span class="reset-calendar-title">Reset timeline</span><span class="reset-calendar-meta">Next in <span data-countdown-target="${events[0].resetTime}" data-countdown-expired="&lt;1m">${escapeHtml(nextText)}</span></span></div><div class="reset-calendar-timeline" style="--reset-calendar-days:${dayCount}" data-day-starts="${dayStarts.join(',')}" data-locale="${escapeHtml(locale ?? '')}" data-hour12="${timeFormat === '12h'}"><div class="reset-calendar-days">${daysHtml}</div><div class="reset-calendar-track"><div class="reset-calendar-bar"><div class="reset-calendar-bar-elapsed" style="width:${nowPct}%"></div></div>${separatorsHtml}<div class="reset-calendar-now" style="left:${nowPct}%" ${nowTooltipAttrs} tabindex="0"></div>${dotsHtml}</div><div class="reset-calendar-labels">${labelsHtml}</div></div></div>`;
 }
 
-function getHeatmapLevel(consumed: number, maxConsumed: number): number {
-	if (consumed <= 0 || maxConsumed <= 0) { return 0; }
-	const ratio = consumed / maxConsumed;
-	if (ratio <= 0.25) { return 1; }
-	if (ratio <= 0.5) { return 2; }
-	if (ratio <= 0.75) { return 3; }
-	return 4;
+interface MonthCalendarGrid {
+	todayStr: string;
+	startDate: Date;
+	weeks: number;
+	labelsHtml: string;
+	monthTitle: string;
+	dateFormat: Intl.DateTimeFormat;
 }
 
-export function buildHeatmapSection(
-	dailyUsage: ReadonlyArray<DailyUsageEntry>,
-	targetMonth: number,
-	targetYear: number,
-	locale?: string
-): string {
+function buildMonthCalendarGrid(targetMonth: number, targetYear: number, locale?: string): MonthCalendarGrid {
 	const today = new Date();
 	today.setHours(0, 0, 0, 0);
 	const todayStr = formatLocalDate(today);
@@ -414,6 +191,36 @@ export function buildHeatmapSection(
 	const totalDays = Math.round((endDate.getTime() - startDate.getTime()) / MS_PER_DAY) + 1;
 	const weeks = Math.ceil(totalDays / 7);
 
+	const dateFormat = new Intl.DateTimeFormat(locale, { weekday: 'long', month: 'short', day: 'numeric' });
+	const labelsHtml = getMondayBasedWeekdayLabels(locale)
+		.map(label => `<div class="heatmap-label">${escapeHtml(label)}</div>`)
+		.join('');
+	const monthTitle = new Intl.DateTimeFormat(locale, { month: 'long', year: 'numeric' }).format(firstDay);
+
+	return { todayStr, startDate, weeks, labelsHtml, monthTitle, dateFormat };
+}
+
+function buildMonthCalendarNav(monthTitle: string, prevAction: string, nextAction: string): string {
+	return `<div class="heatmap-nav"><button type="button" class="nav-btn" data-action="${prevAction}" aria-label="Previous month"><svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><path fill="currentColor" d="M11 1.5L4.5 8l6.5 6.5l.707-.707L5.914 8l5.793-5.793L11 1.5z"/></svg></button><span class="heatmap-month-title">${escapeHtml(monthTitle)}</span><button type="button" class="nav-btn" data-action="${nextAction}" aria-label="Next month"><svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><path fill="currentColor" d="M5 1.5L11.5 8L5 14.5l-.707-.707L10.086 8L4.293 2.207L5 1.5z"/></svg></button></div>`;
+}
+
+function getHeatmapLevel(consumed: number, maxConsumed: number): number {
+	if (consumed <= 0 || maxConsumed <= 0) { return 0; }
+	const ratio = consumed / maxConsumed;
+	if (ratio <= 0.25) { return 1; }
+	if (ratio <= 0.5) { return 2; }
+	if (ratio <= 0.75) { return 3; }
+	return 4;
+}
+
+export function buildHeatmapSection(
+	dailyUsage: ReadonlyArray<DailyUsageEntry>,
+	targetMonth: number,
+	targetYear: number,
+	locale?: string
+): string {
+	const { todayStr, startDate, weeks, labelsHtml, monthTitle, dateFormat } = buildMonthCalendarGrid(targetMonth, targetYear, locale);
+
 	const usageMap = new Map<string, number>();
 	let maxConsumed = 0;
 	for (const entry of dailyUsage) {
@@ -421,12 +228,6 @@ export function buildHeatmapSection(
 		usageMap.set(entry.date, combined);
 		maxConsumed = Math.max(maxConsumed, combined);
 	}
-
-	const dateFormat = new Intl.DateTimeFormat(locale, { weekday: 'long', month: 'short', day: 'numeric' });
-	const dayLabels = getMondayBasedWeekdayLabels(locale);
-	const labelsHtml = dayLabels.map(l =>
-		`<div class="heatmap-label">${escapeHtml(l)}</div>`
-	).join('');
 
 	let weeksHtml = '';
 	for (let w = 0; w < weeks; w++) {
@@ -467,9 +268,96 @@ export function buildHeatmapSection(
 		weeksHtml += `<div class="heatmap-week">${cellsHtml}</div>`;
 	}
 
-	const monthTitle = new Intl.DateTimeFormat(locale, { month: 'long', year: 'numeric' }).format(firstDay);
+	const navHtml = buildMonthCalendarNav(monthTitle, 'prevMonth', 'nextMonth');
 
-	return `<div class="heatmap-section"><div class="heatmap-header"><span class="heatmap-title">Usage Activity</span><div class="heatmap-nav"><button type="button" class="nav-btn" data-action="prevMonth" aria-label="Previous month"><svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><path fill="currentColor" d="M11 1.5L4.5 8l6.5 6.5l.707-.707L5.914 8l5.793-5.793L11 1.5z"/></svg></button><span class="heatmap-month-title">${escapeHtml(monthTitle)}</span><button type="button" class="nav-btn" data-action="nextMonth" aria-label="Next month"><svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><path fill="currentColor" d="M5 1.5L11.5 8L5 14.5l-.707-.707L10.086 8L4.293 2.207L5 1.5z"/></svg></button></div></div><div class="heatmap-body"><div class="heatmap-grid"><div class="heatmap-labels">${labelsHtml}</div><div class="heatmap-weeks">${weeksHtml}</div></div><div class="heatmap-legend"><span>More</span><div class="heatmap-cell level-4" ${buildTooltipAttrs({ title: 'Activity Level 4', content: 'Highest activity (> 75%)', color: 'var(--success)' })} tabindex="0"></div><div class="heatmap-cell level-3" ${buildTooltipAttrs({ title: 'Activity Level 3', content: 'High activity (51% – 75%)', color: 'var(--success)' })} tabindex="0"></div><div class="heatmap-cell level-2" ${buildTooltipAttrs({ title: 'Activity Level 2', content: 'Moderate activity (26% – 50%)', color: 'var(--success)' })} tabindex="0"></div><div class="heatmap-cell level-1" ${buildTooltipAttrs({ title: 'Activity Level 1', content: 'Low activity (1% – 25%)', color: 'var(--success)' })} tabindex="0"></div><div class="heatmap-cell level-0" ${buildTooltipAttrs({ title: 'Activity Level 0', content: 'No activity' })} tabindex="0"></div><span>Less</span></div></div></div>`;
+	return `<div class="heatmap-section"><div class="heatmap-header"><span class="heatmap-title">Usage Activity</span>${navHtml}</div><div class="heatmap-body"><div class="heatmap-grid"><div class="heatmap-labels">${labelsHtml}</div><div class="heatmap-weeks">${weeksHtml}</div></div><div class="heatmap-legend"><span>More</span><div class="heatmap-cell level-4" ${buildTooltipAttrs({ title: 'Activity Level 4', content: 'Highest activity (> 75%)', color: 'var(--success)' })} tabindex="0"></div><div class="heatmap-cell level-3" ${buildTooltipAttrs({ title: 'Activity Level 3', content: 'High activity (51% – 75%)', color: 'var(--success)' })} tabindex="0"></div><div class="heatmap-cell level-2" ${buildTooltipAttrs({ title: 'Activity Level 2', content: 'Moderate activity (26% – 50%)', color: 'var(--success)' })} tabindex="0"></div><div class="heatmap-cell level-1" ${buildTooltipAttrs({ title: 'Activity Level 1', content: 'Low activity (1% – 25%)', color: 'var(--success)' })} tabindex="0"></div><div class="heatmap-cell level-0" ${buildTooltipAttrs({ title: 'Activity Level 0', content: 'No activity' })} tabindex="0"></div><span>Less</span></div></div></div>`;
+}
+
+function buildGlobalResetTooltipContent(entries: ReadonlyArray<GlobalResetAnnouncement>): string {
+	return entries.map(entry => entry.text).join(' • ');
+}
+
+export function buildGlobalResetsSection(
+	announcements: ReadonlyArray<GlobalResetAnnouncement>,
+	targetMonth: number,
+	targetYear: number,
+	locale?: string
+): string {
+	const { todayStr, startDate, weeks, labelsHtml, monthTitle, dateFormat } = buildMonthCalendarGrid(targetMonth, targetYear, locale);
+
+	const byDate = new Map<string, GlobalResetAnnouncement[]>();
+	for (const entry of announcements) {
+		const list = byDate.get(entry.date);
+		if (list) {
+			list.push(entry);
+		} else {
+			byDate.set(entry.date, [entry]);
+		}
+	}
+
+	let weeksHtml = '';
+	for (let w = 0; w < weeks; w++) {
+		let cellsHtml = '';
+		for (let d = 0; d < 7; d++) {
+			const cellDate = new Date(startDate);
+			cellDate.setDate(startDate.getDate() + w * 7 + d);
+			const dateStr = formatLocalDate(cellDate);
+			const dayEntries = byDate.get(dateStr) ?? [];
+			const hasReset = dayEntries.some(e => e.type === 'reset');
+			const hasLimitChange = dayEntries.some(e => e.type === 'limit');
+			const isFuture = dateStr > todayStr;
+			const isToday = dateStr === todayStr;
+			const isCurrentMonth = cellDate.getMonth() === targetMonth && cellDate.getFullYear() === targetYear;
+
+			const classes = ['heatmap-cell'];
+			if (hasReset) {
+				classes.push('global-reset');
+			} else if (hasLimitChange) {
+				classes.push('global-limit-change');
+			} else if (isFuture) {
+				classes.push('future');
+			} else {
+				classes.push('level-0');
+			}
+			if (isToday) { classes.push('today'); }
+			if (!isCurrentMonth) { classes.push('other-month'); }
+
+			const primaryUrl = dayEntries.find(e => e.url)?.url;
+			let linkAttrs = '';
+			if (primaryUrl) {
+				classes.push('global-clickable');
+				linkAttrs = ` data-open-url="${escapeHtml(primaryUrl)}" role="button"`;
+			}
+
+			let tooltipAttrs = '';
+			if (dayEntries.length > 0 || !isFuture) {
+				const tooltipDate = dateFormat.format(cellDate);
+				const resetCount = dayEntries.filter(e => e.type === 'reset').length;
+				const badge = hasReset
+					? (resetCount > 1 ? `${resetCount} Resets` : 'Reset')
+					: hasLimitChange
+						? 'Limit change'
+						: isToday ? 'Today' : undefined;
+				const color = hasReset
+					? 'var(--models-gemini)'
+					: hasLimitChange ? 'var(--warning)' : undefined;
+				tooltipAttrs = ` ${buildTooltipAttrs({
+					title: tooltipDate,
+					badge,
+					badgeClass: isToday && !hasReset && !hasLimitChange ? 'badge-today' : undefined,
+					content: dayEntries.length > 0 ? buildGlobalResetTooltipContent(dayEntries) : 'No global reset',
+					color
+				})} tabindex="0"`;
+			}
+
+			cellsHtml += `<div class="${classes.join(' ')}"${linkAttrs}${tooltipAttrs}><span class="heatmap-cell-num">${cellDate.getDate()}</span></div>`;
+		}
+		weeksHtml += `<div class="heatmap-week">${cellsHtml}</div>`;
+	}
+
+	const navHtml = buildMonthCalendarNav(monthTitle, 'prevGlobalResetMonth', 'nextGlobalResetMonth');
+
+	return `<div class="heatmap-section"><div class="heatmap-header"><span class="heatmap-title">Global Resets</span>${navHtml}</div><div class="heatmap-body"><div class="heatmap-grid"><div class="heatmap-labels">${labelsHtml}</div><div class="heatmap-weeks">${weeksHtml}</div></div><div class="heatmap-legend"><span>Reset</span><div class="heatmap-cell global-reset" ${buildTooltipAttrs({ title: 'Global Reset', content: 'Announced global quota reset (click date to open post)', color: 'var(--models-gemini)' })} tabindex="0"></div><div class="heatmap-cell global-limit-change" ${buildTooltipAttrs({ title: 'Limit Change', content: 'Quota or cache limit change announcement', color: 'var(--warning)' })} tabindex="0"></div><div class="heatmap-cell level-0" ${buildTooltipAttrs({ title: 'No Event', content: 'No global reset announced' })} tabindex="0"></div><span>None</span></div></div></div>`;
 }
 
 function getModelUsageBarFillClass(entry: ModelUsageEntry): string {

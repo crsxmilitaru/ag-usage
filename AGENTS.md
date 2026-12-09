@@ -10,7 +10,7 @@ AG Usage (`ag-usage`) is a Visual Studio Code extension designed to monitor and 
 - **Language**: TypeScript (target ES2022, Node16 module resolution)
 - **Build Tool**: esbuild (`^0.28.2`)
 - **Linter**: ESLint v9+ flat config (`eslint.config.mjs`, `typescript-eslint`)
-- **Runtime**: Node.js (VS Code Extension Host, `.nvmrc` specifies `v24.15.0`)
+- **Runtime**: Node.js (VS Code Extension Host, `.nvmrc` specifies `v26.14.0`)
 
 ## Project Structure
 
@@ -20,7 +20,7 @@ AG Usage (`ag-usage`) is a Visual Studio Code extension designed to monitor and 
 - `src/panel/`: Webview panel provider and dashboard rendering modules:
 - `src/panel/index.ts`: `UsageViewProvider` implementing `vscode.WebviewViewProvider`, HTML assembly, and customizable section layout handling.
 - `src/panel/cards.ts`: Plan/credits top row, quota cards, bucket progress bars, and history sparklines/lists.
-- `src/panel/widgets.ts`: StatusGator health chart, reset timeline, usage activity heatmap, and most used models section.
+- `src/panel/widgets.ts`: StatusGator health chart, reset timeline widget, usage activity heatmap, global resets calendar, and most used models section.
 - `src/panel/screens.ts`: Loading, not-found, and error screens, inline error and support banners, fallback error HTML, and tooltip attribute builders.
 - `src/panel/styles.ts`: Dashboard CSS styles.
 - `src/panel/script.ts`: Client-side webview interaction script.
@@ -29,9 +29,12 @@ AG Usage (`ag-usage`) is a Visual Studio Code extension designed to monitor and 
 - `src/panel/settingsScript.ts`: Client-side in-panel settings interaction and validation script.
 - `src/watcher.ts`: File system watcher (`ConversationWatcher`) monitoring Antigravity conversation directories for Live Sync refreshes.
 - `src/history.ts`: State management for quota history and daily usage tracking (`QuotaHistory`, `QuotaHistoryEntry`, `DailyUsageEntry`).
+- `src/historyStorage.ts`: Shared disk persistence (`HistoryStorage`) for syncing quota history and daily usage across IDE windows.
+- `src/globalResets.ts`: Runtime remote fetcher and validator for `globalResets.json` with `globalState` cache.
 - `src/supportBanner.ts`: State management for the dashboard support banner (`SupportBannerState`): panel-open threshold and dismissal, persisted in global state.
 - `src/modelusage.ts`: Local model usage scanner. Parses SQLite `gen_metadata` generation records across Antigravity storage directories (`~/.gemini/antigravity`, `~/.gemini/antigravity-ide`, `~/.gemini/antigravity-cli`) and aggregates per-model, per-thinking-level generation counts for the "Most Used Models" panel section.
 - `src/formatter.ts`: Helper functions for formatting dates, times, relative countdowns, quota percentages, connection error details, and error tooltips.
+- `src/timeline.ts`: Shared weekly reset timeline model builder, day/position math, dot clustering, and category color metadata used by both the dashboard widget and status bar tooltip.
 - `src/notifications.ts`: Quota alerts and threshold notifications (`NotificationManager`) for full quota refills and low quota warnings.
 - `src/statusgator.ts`: Public service status monitor. Scrapes and parses Google Antigravity service health and outage reports from StatusGator.
 - `src/environment.ts`: Environment detection helper (e.g., detects if running inside Antigravity IDE or standard VS Code).
@@ -44,6 +47,7 @@ AG Usage (`ag-usage`) is a Visual Studio Code extension designed to monitor and 
 - `eslint.config.mjs`: ESLint configuration for code quality and style rules.
 - `dev/`: Development mock data (`testData.json`) and data structure documentation (`AVAILABLE_DATA.md`).
 - `scripts/convert-svg.js`: Asset conversion script for generating PNG icons from SVG assets using `@resvg/resvg-js`.
+- `worker/`: Cloudflare Worker (`ag-usage-global-resets`) that checks `@_mohansolo` every 15 minutes via Cron Triggers, stores new announcements in KV, and serves `globalResets.json` at the edge with `ETag` / `304` caching.
 
 ## Coding Guidelines
 

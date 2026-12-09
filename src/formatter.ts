@@ -120,7 +120,7 @@ function getCountdownSuffix(groups: Record<string, QuotaGroup>, categories: stri
 	return ` ~${formatRelativeTime(diffMs)}`;
 }
 
-function getQuotaBucket(group: QuotaGroup, window: 'weekly' | '5h'): QuotaBucket | undefined {
+export function getQuotaBucket(group: QuotaGroup, window: 'weekly' | '5h'): QuotaBucket | undefined {
 	return group.buckets?.find(bucket => bucket.window.toLowerCase() === window);
 }
 

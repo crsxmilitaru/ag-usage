@@ -1,11 +1,12 @@
 import * as vscode from 'vscode';
-import { CONFIG_NAMESPACE, HEATMAP_MAX_DAYS, HISTORY_MERGE_WINDOW_MS } from './constants';
-import { formatLocalDate } from './formatter';
-import { DailyUsageEntry } from './types';
+import { CONFIG_NAMESPACE, HEATMAP_MAX_DAYS, HISTORY_JITTER_TOLERANCE, HISTORY_MERGE_WINDOW_MS, MS_PER_MINUTE } from './constants';
+import { formatLocalDate, formatQuotaPercent, getQuotaBucket } from './formatter';
+import { DailyUsageEntry, HistoryLimitWindow, QuotaGroup } from './types';
 import { normalizeMaxHistoryItems } from './utils';
 
 export interface QuotaHistoryEntry {
 	category: string;
+	window?: HistoryLimitWindow;
 	previousQuota: number;
 	currentQuota: number;
 	delta: number;
@@ -14,27 +15,86 @@ export interface QuotaHistoryEntry {
 	isInitial?: boolean;
 }
 
+export function canMergeNegativeDeltaEntry(
+	prev: QuotaHistoryEntry | undefined,
+	delta: number,
+	timestamp: number,
+	isInitial?: boolean
+): prev is QuotaHistoryEntry {
+	return Boolean(
+		prev &&
+		!prev.isInitial &&
+		!isInitial &&
+		prev.delta < 0 &&
+		delta < 0 &&
+		(timestamp - prev.timestamp) < HISTORY_MERGE_WINDOW_MS
+	);
+}
+
+export function mergeNegativeDeltaEntry(
+	prev: QuotaHistoryEntry,
+	currentQuota: number,
+	timestamp: number,
+	resetTime: number | null
+): void {
+	prev.currentQuota = currentQuota;
+	prev.delta = Math.round((currentQuota - prev.previousQuota) * 100) / 100;
+	prev.timestamp = timestamp;
+	prev.resetTime = resetTime;
+}
+
+function getTrackingKey(category: string, window?: HistoryLimitWindow): string {
+	return window ? `${category}:${window}` : category;
+}
+
+function isSameResetCycle(previousResetTime: number | null | undefined, currentResetTime: number | null): boolean {
+	if (previousResetTime == null || currentResetTime == null) {
+		return previousResetTime == null && currentResetTime == null;
+	}
+	return Math.abs(currentResetTime - previousResetTime) <= MS_PER_MINUTE;
+}
+
+function isQuotaJitterIncrease(
+	delta: number,
+	currentQuota: number,
+	previousResetTime: number | null | undefined,
+	currentResetTime: number | null
+): boolean {
+	return (
+		delta > 0 &&
+		delta <= HISTORY_JITTER_TOLERANCE &&
+		currentQuota < 1 &&
+		isSameResetCycle(previousResetTime, currentResetTime)
+	);
+}
+
 export class QuotaHistory {
 	private entries: QuotaHistoryEntry[] = [];
 	private previousQuotas: Record<string, number> = {};
 	private dailyUsage: DailyUsageEntry[] = [];
 
 	constructor(initialEntries: QuotaHistoryEntry[] = [], initialDailyUsage: DailyUsageEntry[] = []) {
-		this.entries = Array.isArray(initialEntries) ? initialEntries.map(entry => ({ ...entry })) : [];
-		this.dailyUsage = Array.isArray(initialDailyUsage) ? initialDailyUsage.map(entry => ({ ...entry })) : [];
+		this.replaceData(initialEntries, initialDailyUsage);
+	}
+
+	replaceData(entries: QuotaHistoryEntry[], dailyUsage: DailyUsageEntry[]): void {
+		this.entries = Array.isArray(entries) ? entries.map(entry => ({ ...entry })) : [];
+		this.dailyUsage = Array.isArray(dailyUsage) ? dailyUsage.map(entry => ({ ...entry })) : [];
+		this.previousQuotas = {};
 
 		this.prune();
 		this.pruneDailyUsage();
 
-		const entriesByCategory: Record<string, QuotaHistoryEntry> = {};
+		const entriesByKey: Record<string, QuotaHistoryEntry> = {};
 		for (const entry of this.entries) {
-			if (!entriesByCategory[entry.category] || entry.timestamp > entriesByCategory[entry.category].timestamp) {
-				entriesByCategory[entry.category] = entry;
+			const key = getTrackingKey(entry.category, entry.window);
+			if (!entriesByKey[key] || entry.timestamp > entriesByKey[key].timestamp) {
+				entriesByKey[key] = entry;
 			}
 		}
 
-		for (const [category, entry] of Object.entries(entriesByCategory)) {
-			this.previousQuotas[category] = entry.currentQuota;
+		for (const [key, entry] of Object.entries(entriesByKey)) {
+			this.previousQuotas[key] = entry.currentQuota;
 		}
 	}
 
@@ -63,7 +123,9 @@ export class QuotaHistory {
 	clearCategory(category: string): void {
 		this.entries = this.entries.filter(e => e.category !== category);
 		this.dailyUsage = this.dailyUsage.filter(e => e.category !== category);
-		delete this.previousQuotas[category];
+		delete this.previousQuotas[getTrackingKey(category)];
+		delete this.previousQuotas[getTrackingKey(category, '5h')];
+		delete this.previousQuotas[getTrackingKey(category, 'weekly')];
 	}
 
 	public prune(): void {
@@ -82,8 +144,9 @@ export class QuotaHistory {
 
 		for (let i = this.entries.length - 1; i >= 0; i--) {
 			const entry = this.entries[i];
-			counts[entry.category] = (counts[entry.category] || 0) + 1;
-			if (counts[entry.category] <= maxHistoryItems) {
+			const key = getTrackingKey(entry.category, entry.window);
+			counts[key] = (counts[key] || 0) + 1;
+			if (counts[key] <= maxHistoryItems) {
 				filteredEntries.unshift(entry);
 			}
 		}
@@ -91,16 +154,16 @@ export class QuotaHistory {
 		this.entries = filteredEntries;
 	}
 
-	private findLastCategoryEntry(category: string): QuotaHistoryEntry | undefined {
+	private findLastEntry(category: string, window?: HistoryLimitWindow): QuotaHistoryEntry | undefined {
 		for (let i = this.entries.length - 1; i >= 0; i--) {
-			if (this.entries[i].category === category) {
+			if (this.entries[i].category === category && this.entries[i].window === window) {
 				return this.entries[i];
 			}
 		}
 		return undefined;
 	}
 
-	recordSnapshot(groups: Record<string, { quota: number; resetTime: number | null }>): boolean {
+	recordSnapshot(groups: Record<string, QuotaGroup>): boolean {
 		const config = vscode.workspace.getConfiguration(CONFIG_NAMESPACE);
 		const enableHistoryTracking = config.get<boolean>('enableHistoryTracking', true);
 		if (!enableHistoryTracking) {
@@ -112,49 +175,88 @@ export class QuotaHistory {
 		const today = formatLocalDate(new Date(now));
 		let changed = false;
 
-		for (const [category, group] of Object.entries(groups)) {
-			const previous = this.previousQuotas[category];
+		const recordQuotaChange = (
+			category: string,
+			quota: number,
+			resetTime: number | null,
+			options: { window?: HistoryLimitWindow; trackDailyUsage: boolean }
+		): void => {
+			const { window, trackDailyUsage } = options;
+			const key = getTrackingKey(category, window);
+			const normalizedQuota = formatQuotaPercent(quota) / 100;
+			const previous = this.previousQuotas[key];
+			const normalizedPrevious = previous !== undefined ? formatQuotaPercent(previous) / 100 : undefined;
 
-			if (previous === group.quota) {
-				continue;
+			if (normalizedPrevious === normalizedQuota) {
+				return;
 			}
 
-			const isInitial = previous === undefined;
-			const delta = isInitial ? 0 : group.quota - previous;
-			const lastEntry = this.findLastCategoryEntry(category);
+			const isInitial = normalizedPrevious === undefined;
+			const delta = isInitial ? 0 : Math.round((normalizedQuota - normalizedPrevious) * 100) / 100;
+			const lastEntry = this.findLastEntry(category, window);
 
-			if (lastEntry && !lastEntry.isInitial && lastEntry.delta < 0 && delta < 0 && (now - lastEntry.timestamp) < HISTORY_MERGE_WINDOW_MS) {
-				lastEntry.currentQuota = group.quota;
-				lastEntry.delta = group.quota - lastEntry.previousQuota;
-				lastEntry.timestamp = now;
-				lastEntry.resetTime = group.resetTime;
+			if (!isInitial && isQuotaJitterIncrease(delta, normalizedQuota, lastEntry?.resetTime, resetTime)) {
+				return;
+			}
 
-				this.recordDailyConsumption(category, Math.abs(delta), today);
+			if (canMergeNegativeDeltaEntry(lastEntry, delta, now, isInitial)) {
+				mergeNegativeDeltaEntry(lastEntry, normalizedQuota, now, resetTime);
+
+				if (trackDailyUsage) {
+					this.recordDailyConsumption(category, Math.abs(delta), today);
+				}
 			} else {
 				const entry: QuotaHistoryEntry = {
 					category,
-					previousQuota: isInitial ? group.quota : previous,
-					currentQuota: group.quota,
+					...(window ? { window } : {}),
+					previousQuota: isInitial ? normalizedQuota : normalizedPrevious,
+					currentQuota: normalizedQuota,
 					delta,
 					timestamp: now,
-					resetTime: group.resetTime,
+					resetTime,
 					isInitial: isInitial ? true : undefined
 				};
 				newEntries.push(entry);
 
-				if (isInitial) {
-					const consumed = 1 - group.quota;
-					const hasExistingUsage = this.dailyUsage.some(e => e.category === category && e.date === today);
-					if (consumed > 0 && !hasExistingUsage) {
-						this.recordDailyConsumption(category, consumed, today);
+				if (trackDailyUsage) {
+					if (isInitial) {
+						const consumed = 1 - normalizedQuota;
+						const hasExistingUsage = this.dailyUsage.some(e => e.category === category && e.date === today);
+						if (consumed > 0 && !hasExistingUsage) {
+							this.recordDailyConsumption(category, consumed, today);
+						}
+					} else if (delta < 0) {
+						this.recordDailyConsumption(category, Math.abs(delta), today);
 					}
-				} else if (delta < 0) {
-					this.recordDailyConsumption(category, Math.abs(delta), today);
 				}
 			}
 
-			this.previousQuotas[category] = group.quota;
+			this.previousQuotas[key] = normalizedQuota;
 			changed = true;
+		};
+
+		for (const [category, group] of Object.entries(groups)) {
+			const fiveHourBucket = getQuotaBucket(group, '5h');
+			const weeklyBucket = getQuotaBucket(group, 'weekly');
+
+			if (fiveHourBucket || weeklyBucket) {
+				if (fiveHourBucket) {
+					recordQuotaChange(category, fiveHourBucket.quota, fiveHourBucket.resetTime, {
+						window: '5h',
+						trackDailyUsage: true
+					});
+				}
+				if (weeklyBucket) {
+					recordQuotaChange(category, weeklyBucket.quota, weeklyBucket.resetTime, {
+						window: 'weekly',
+						trackDailyUsage: !fiveHourBucket
+					});
+				}
+			} else {
+				recordQuotaChange(category, group.quota, group.resetTime, {
+					trackDailyUsage: true
+				});
+			}
 		}
 
 		if (newEntries.length > 0) {

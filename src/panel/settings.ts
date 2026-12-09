@@ -15,7 +15,7 @@ import {
 	STATUS_BAR_DISPLAY_ITEMS,
 	STATUS_BAR_PRIORITY
 } from '../constants';
-import { AbsoluteTimeFormat, ResetTimeDisplayMode, StatusBarDisplayItem } from '../types';
+import { AbsoluteTimeFormat, HistoryLimitDisplayMode, ResetTimeDisplayMode, StatusBarDisplayItem } from '../types';
 import {
 	escapeHtml,
 	normalizeMaxHistoryItems,
@@ -35,6 +35,7 @@ export const PANEL_SETTING_KEYS = [
 	'statusBarLimitDisplay',
 	'statusBarCountdown',
 	'statusBarWeeklyReset',
+	'tooltipResetTimeline',
 	'statusBarAlignment',
 	'statusBarPriority',
 	'notifyOnFullQuota',
@@ -43,6 +44,7 @@ export const PANEL_SETTING_KEYS = [
 	'absoluteTimeFormat',
 	'dateFormatLocale',
 	'enableHistoryTracking',
+	'historyLimitDisplay',
 	'maxHistoryItems',
 	'enablePublicStatus',
 	'panelSections'
@@ -61,6 +63,7 @@ export interface PanelSettingsState {
 	statusBarLimitDisplay: PanelStatusBarLimitDisplay;
 	statusBarCountdown: boolean;
 	statusBarWeeklyReset: boolean;
+	tooltipResetTimeline: boolean;
 	statusBarAlignment: PanelStatusBarAlignment;
 	statusBarPriority: number;
 	notifyOnFullQuota: boolean;
@@ -69,6 +72,7 @@ export interface PanelSettingsState {
 	absoluteTimeFormat: AbsoluteTimeFormat;
 	dateFormatLocale: string;
 	enableHistoryTracking: boolean;
+	historyLimitDisplay: HistoryLimitDisplayMode;
 	maxHistoryItems: number;
 	enablePublicStatus: boolean;
 	panelSections: PanelSectionSlot[];
@@ -117,6 +121,11 @@ function normalizeStatusBarLimitDisplay(value: unknown): PanelStatusBarLimitDisp
 	return 'both';
 }
 
+export function normalizeHistoryLimitDisplay(value: unknown): HistoryLimitDisplayMode {
+	if (value === '5h' || value === 'weekly') { return value; }
+	return 'both';
+}
+
 function normalizeResetTimeDisplay(value: unknown): ResetTimeDisplayMode {
 	if (value === 'relative' || value === 'absolute') { return value; }
 	return 'both';
@@ -159,6 +168,7 @@ function collectModifiedKeys(state: Omit<PanelSettingsState, 'modifiedKeys'>): P
 	if (state.statusBarLimitDisplay !== 'both') { modified.push('statusBarLimitDisplay'); }
 	if (state.statusBarCountdown !== true) { modified.push('statusBarCountdown'); }
 	if (state.statusBarWeeklyReset !== false) { modified.push('statusBarWeeklyReset'); }
+	if (state.tooltipResetTimeline !== true) { modified.push('tooltipResetTimeline'); }
 	if (state.statusBarAlignment !== 'Right') { modified.push('statusBarAlignment'); }
 	if (state.statusBarPriority !== STATUS_BAR_PRIORITY) { modified.push('statusBarPriority'); }
 	if (state.notifyOnFullQuota !== false) { modified.push('notifyOnFullQuota'); }
@@ -167,6 +177,7 @@ function collectModifiedKeys(state: Omit<PanelSettingsState, 'modifiedKeys'>): P
 	if (state.absoluteTimeFormat !== '24h') { modified.push('absoluteTimeFormat'); }
 	if (state.dateFormatLocale !== 'default') { modified.push('dateFormatLocale'); }
 	if (state.enableHistoryTracking !== true) { modified.push('enableHistoryTracking'); }
+	if (state.historyLimitDisplay !== 'both') { modified.push('historyLimitDisplay'); }
 	if (state.maxHistoryItems !== DEFAULT_MAX_HISTORY_ITEMS) { modified.push('maxHistoryItems'); }
 	if (state.enablePublicStatus !== true) { modified.push('enablePublicStatus'); }
 	if (!arraysEqual(serializePanelSectionLayout(state.panelSections), PANEL_SECTION_IDS)) { modified.push('panelSections'); }
@@ -183,6 +194,7 @@ export function readPanelSettings(): PanelSettingsState {
 		statusBarLimitDisplay: normalizeStatusBarLimitDisplay(config.get<unknown>('statusBarLimitDisplay', 'both')),
 		statusBarCountdown: config.get<boolean>('statusBarCountdown', true),
 		statusBarWeeklyReset: config.get<boolean>('statusBarWeeklyReset', false),
+		tooltipResetTimeline: config.get<boolean>('tooltipResetTimeline', true),
 		statusBarAlignment: normalizeStatusBarAlignment(config.get<unknown>('statusBarAlignment', 'Right')),
 		statusBarPriority: normalizePriority(config.get<number>('statusBarPriority', STATUS_BAR_PRIORITY)),
 		notifyOnFullQuota: config.get<boolean>('notifyOnFullQuota', false),
@@ -191,6 +203,7 @@ export function readPanelSettings(): PanelSettingsState {
 		absoluteTimeFormat: normalizeAbsoluteTimeFormat(config.get<unknown>('absoluteTimeFormat', '24h')),
 		dateFormatLocale: normalizeDateFormatLocale(config.get<unknown>('dateFormatLocale', 'default')),
 		enableHistoryTracking: config.get<boolean>('enableHistoryTracking', true),
+		historyLimitDisplay: normalizeHistoryLimitDisplay(config.get<unknown>('historyLimitDisplay', 'both')),
 		maxHistoryItems: normalizeMaxHistoryItems(config.get<number>('maxHistoryItems', DEFAULT_MAX_HISTORY_ITEMS)),
 		enablePublicStatus: config.get<boolean>('enablePublicStatus', true),
 		panelSections: normalizePanelSectionLayout(config.get<unknown>('panelSections'))
@@ -208,6 +221,7 @@ function validatePanelSettingValue(key: PanelSettingKey, rawValue: unknown): { v
 		case 'pauseWhenUnfocused':
 		case 'statusBarCountdown':
 		case 'statusBarWeeklyReset':
+		case 'tooltipResetTimeline':
 		case 'notifyOnFullQuota':
 		case 'enableHistoryTracking':
 		case 'enablePublicStatus':
@@ -224,6 +238,7 @@ function validatePanelSettingValue(key: PanelSettingKey, rawValue: unknown): { v
 			return { value: normalizeStatusBarItems(rawValue) };
 		}
 		case 'statusBarLimitDisplay':
+		case 'historyLimitDisplay':
 			return rawValue === '5h' || rawValue === 'weekly' || rawValue === 'both' ? { value: rawValue } : null;
 		case 'statusBarAlignment':
 			return rawValue === 'Left' || rawValue === 'Right' ? { value: rawValue } : null;
@@ -331,15 +346,18 @@ function buildSegmentedRow(options: {
 	value: string;
 	modified: boolean;
 	choices: ReadonlyArray<{ value: string; label: string }>;
+	disabled?: boolean;
 }): string {
-	const { key, label, hint, value, modified, choices } = options;
+	const { key, label, hint, value, modified, choices, disabled = false } = options;
+	const disabledAttr = disabled ? ' disabled' : '';
+	const disabledClass = disabled ? ' is-disabled' : '';
 	const optionsHtml = choices.map(choice => {
 		const id = `setting-${key}-${choice.value}`;
 		const checkedAttr = choice.value === value ? ' checked' : '';
-		return `<div class="segmented-option"><input type="radio" id="${id}" name="${key}" value="${escapeHtml(choice.value)}" class="visually-hidden" aria-describedby="hint-${key}"${checkedAttr}><label for="${id}">${escapeHtml(choice.label)}</label></div>`;
+		return `<div class="segmented-option"><input type="radio" id="${id}" name="${key}" value="${escapeHtml(choice.value)}" class="visually-hidden" aria-describedby="hint-${key}"${checkedAttr}${disabledAttr}><label for="${id}">${escapeHtml(choice.label)}</label></div>`;
 	}).join('');
 
-	return `<fieldset class="setting-item setting-fieldset" data-setting-row="${key}"><legend class="setting-label">${escapeHtml(label)}</legend><p id="hint-${key}" class="setting-hint">${escapeHtml(hint)}</p><div class="setting-control-row"><div class="segmented-control">${optionsHtml}</div>${buildResetButton(key, label, modified)}</div></fieldset>`;
+	return `<fieldset class="setting-item setting-fieldset${disabledClass}" data-setting-row="${key}"><legend class="setting-label">${escapeHtml(label)}</legend><p id="hint-${key}" class="setting-hint">${escapeHtml(hint)}</p><div class="setting-control-row"><div class="segmented-control">${optionsHtml}</div>${buildResetButton(key, label, modified)}</div></fieldset>`;
 }
 
 function buildNumberRow(options: {
@@ -494,6 +512,13 @@ export function buildSettingsView(settings: PanelSettingsState): string {
 				modified: modified.has('statusBarWeeklyReset'),
 				disabled: settings.statusBarLimitDisplay === '5h'
 			}),
+			buildToggleRow({
+				key: 'tooltipResetTimeline',
+				label: 'Tooltip reset timeline',
+				hint: 'Show the weekly reset timeline in the status bar tooltip',
+				checked: settings.tooltipResetTimeline,
+				modified: modified.has('tooltipResetTimeline')
+			}),
 			buildSegmentedRow({
 				key: 'statusBarAlignment',
 				label: 'Alignment',
@@ -559,6 +584,19 @@ export function buildSettingsView(settings: PanelSettingsState): string {
 				hint: 'Record quota changes and activity (turning off clears saved history)',
 				checked: settings.enableHistoryTracking,
 				modified: modified.has('enableHistoryTracking')
+			}),
+			buildSegmentedRow({
+				key: 'historyLimitDisplay',
+				label: 'History quota limits',
+				hint: 'Which quota windows to show in the history list',
+				value: settings.historyLimitDisplay,
+				modified: modified.has('historyLimitDisplay'),
+				choices: [
+					{ value: '5h', label: '5h' },
+					{ value: 'weekly', label: 'Weekly' },
+					{ value: 'both', label: 'Both' }
+				],
+				disabled: !settings.enableHistoryTracking
 			}),
 			buildNumberRow({
 				key: 'maxHistoryItems',

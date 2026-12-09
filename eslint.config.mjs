@@ -18,6 +18,6 @@ export default defineConfig(
 		},
 	},
 	{
-		ignores: ['out/', 'dist/', 'scripts/', '**/*.d.ts'],
+		ignores: ['out/', 'dist/', 'scripts/', 'worker/', '**/*.d.ts'],
 	}
 );

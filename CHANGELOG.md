@@ -1,5 +1,14 @@
 # Changelog
 
+## [2.5.0] - 2026-12-09
+
+- Added "Global Resets" calendar section to the dashboard panel showing announced global quota resets and limit changes
+- Added weekly reset timeline to the status bar tooltip with `ag-usage.tooltipResetTimeline` setting to toggle it
+- Added `ag-usage.historyLimitDisplay` setting (`5h`, `weekly`, `both`) to track 5-hour and weekly history separately
+- Changed quota history and daily usage to be stored in a shared file (`~/.gemini/ag-usage/history.json`) with live cross-window sync across Antigravity IDE and VS Code instances
+- Redesigned the history chart to show both `5h` and `Weekly` series and open a full history editor tab on click
+- Fixed "Not started" sometimes not showing for 100% quotas
+
 ## [2.4.2] - 2026-11-23
 
 - Removed Argon-specific quota support (now included in Gemini group)

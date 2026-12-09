@@ -13,6 +13,7 @@ import {
 	EXTENSION_TITLE,
 	FAILED_REFRESH_DELAY_MS,
 	FOCUS_REFRESH_COOLDOWN_MS,
+	GLOBAL_RESETS_REFRESH_INTERVAL_MS,
 	GLOBAL_STATE_KEYS,
 	GOOGLE_ANTIGRAVITY_EXTENSION_ID,
 	INITIAL_DELAY_MS,
@@ -35,7 +36,13 @@ import {
 } from './constants';
 import { isAntigravityIde } from './environment';
 import { createErrorTooltip, formatQuotaPercent, getConnectionErrorDetail } from './formatter';
-import { QuotaHistory, QuotaHistoryEntry } from './history';
+import {
+	fetchRemoteGlobalResets,
+	parseGlobalResetsData,
+	selectNewestGlobalResets
+} from './globalResets';
+import { QuotaHistory } from './history';
+import { HistorySaveMode, HistoryStorage } from './historyStorage';
 import { fetchModelUsage } from './modelusage';
 import { NotificationManager } from './notifications';
 import { UsageViewProvider } from './panel';
@@ -44,7 +51,7 @@ import { fetchStatusGatorStatus } from './statusgator';
 import { SupportBannerState } from './supportBanner';
 import {
 	CachedConnection,
-	DailyUsageEntry,
+	GlobalResetsData,
 	ModelUsageSummary,
 	PublicServiceStatus,
 	QuotaGroup,
@@ -235,16 +242,23 @@ class ExtensionState implements vscode.Disposable {
 	serviceStatus: ServiceStatus = 'loading';
 	publicServiceStatus: PublicServiceStatus | null = null;
 	modelUsage: ModelUsageSummary | null = null;
+	globalResets: GlobalResetsData | null;
+	globalResetsEtag?: string;
+	lastGlobalResetsFetch = 0;
+	globalResetsFetchPromise: Promise<void> | null = null;
 	quotaHistory: QuotaHistory;
 	usageViewProvider: UsageViewProvider;
+	private readonly historyStorage: HistoryStorage;
 	private supportBanner: SupportBannerState;
 	readonly context: vscode.ExtensionContext;
 
 	constructor(context: vscode.ExtensionContext) {
 		this.context = context;
-		const savedHistory = context.globalState.get<QuotaHistoryEntry[]>(GLOBAL_STATE_KEYS.QUOTA_HISTORY, []);
-		const savedDailyUsage = context.globalState.get<DailyUsageEntry[]>(GLOBAL_STATE_KEYS.DAILY_USAGE, []);
-		this.quotaHistory = new QuotaHistory(savedHistory, savedDailyUsage);
+		this.isActive = true;
+		this.historyStorage = new HistoryStorage((message, error) => this.log(message, error));
+		const savedHistory = this.historyStorage.loadSync();
+		this.quotaHistory = new QuotaHistory(savedHistory.entries, savedHistory.dailyUsage);
+		this.globalResets = parseGlobalResetsData(context.globalState.get(GLOBAL_STATE_KEYS.GLOBAL_RESETS_CACHE));
 		this.supportBanner = new SupportBannerState(
 			context.globalState.get(GLOBAL_STATE_KEYS.SUPPORT_BANNER),
 			snapshot => {
@@ -252,12 +266,18 @@ class ExtensionState implements vscode.Disposable {
 			}
 		);
 
-		this.isActive = true;
-
 		this.usageViewProvider = new UsageViewProvider(this.supportBanner);
 		this.usageViewProvider.onHistoryChanged = () => {
-			this.persistHistory();
+			this.persistHistory('replace');
 		};
+
+		this.historyStorage.watch(data => {
+			if (!this.isActive) {
+				return;
+			}
+			this.quotaHistory.replaceData(data.entries, data.dailyUsage);
+			this.syncPanel();
+		});
 
 		this.recreateStatusBarItem();
 	}
@@ -287,9 +307,26 @@ class ExtensionState implements vscode.Disposable {
 		this.statusBarItem.show();
 	}
 
-	persistHistory(): void {
-		void this.persistGlobalState(GLOBAL_STATE_KEYS.QUOTA_HISTORY, this.quotaHistory.getRawEntries(), 'Failed to persist quota history');
-		void this.persistGlobalState(GLOBAL_STATE_KEYS.DAILY_USAGE, this.quotaHistory.getRawDailyUsage(), 'Failed to persist daily usage');
+	persistHistory(mode: HistorySaveMode = 'merge'): void {
+		const entries = this.quotaHistory.getRawEntries();
+		const dailyUsage = this.quotaHistory.getRawDailyUsage();
+		const beforeSerialized = mode === 'merge' ? JSON.stringify({ entries, dailyUsage }) : '';
+		void this.historyStorage.save(
+			entries,
+			dailyUsage,
+			mode
+		).then(saved => {
+			if (!this.isActive || mode !== 'merge') {
+				return;
+			}
+			if (JSON.stringify(saved) === beforeSerialized) {
+				return;
+			}
+			this.quotaHistory.replaceData(saved.entries, saved.dailyUsage);
+			this.syncPanel();
+		}, error => {
+			this.log('Failed to persist shared quota history', error);
+		});
 	}
 
 	private async persistGlobalState(key: string, value: unknown, failureMessage: string): Promise<void> {
@@ -308,8 +345,43 @@ class ExtensionState implements vscode.Disposable {
 			this.publicServiceStatus,
 			this.modelUsage,
 			errorMessage,
-			this.lastSuccessfulRefreshTimestamp || undefined
+			this.lastSuccessfulRefreshTimestamp || undefined,
+			this.globalResets
 		);
+	}
+
+	refreshGlobalResetsIfNeeded(): void {
+		if (!this.isActive || USE_MOCK_DATA || this.globalResetsFetchPromise) {
+			return;
+		}
+		const now = Date.now();
+		if (now - this.lastGlobalResetsFetch < GLOBAL_RESETS_REFRESH_INTERVAL_MS) {
+			return;
+		}
+		this.lastGlobalResetsFetch = now;
+		this.globalResetsFetchPromise = fetchRemoteGlobalResets(this.globalResetsEtag)
+			.then(result => {
+				if (!this.isActive || !result) {
+					return;
+				}
+				this.globalResetsEtag = result.etag;
+				const next = selectNewestGlobalResets(this.globalResets, result.data);
+				if (next && JSON.stringify(next) !== JSON.stringify(this.globalResets)) {
+					this.globalResets = next;
+					void this.persistGlobalState(
+						GLOBAL_STATE_KEYS.GLOBAL_RESETS_CACHE,
+						next,
+						'Failed to cache global resets data'
+					);
+					this.syncPanel();
+				}
+			})
+			.catch(error => {
+				this.log('Failed to fetch global resets data', error);
+			})
+			.finally(() => {
+				this.globalResetsFetchPromise = null;
+			});
 	}
 
 	clearInitialRefreshTimeout(): void {
@@ -359,6 +431,7 @@ class ExtensionState implements vscode.Disposable {
 		this.clearResetTimer();
 		this.clearDisplayTickTimer();
 		this.disposeWatcher();
+		this.historyStorage.dispose();
 		this.notificationManager.clear();
 		this.cachedConnection = null;
 		this.lastStatsData = null;
@@ -543,7 +616,7 @@ function handleConfigurationChange(e: vscode.ConfigurationChangeEvent): void {
 				state.quotaHistory.recordSnapshot(state.lastStatsData.groups);
 			}
 		}
-		state.persistHistory();
+		state.persistHistory('replace');
 		needsPanelUpdate = true;
 	}
 
@@ -562,6 +635,11 @@ function handleConfigurationChange(e: vscode.ConfigurationChangeEvent): void {
 		} else {
 			needsPublicStatusRefresh = true;
 		}
+	}
+
+	if (e.affectsConfiguration(`${CONFIG_NAMESPACE}.historyLimitDisplay`)) {
+		needsPanelUpdate = true;
+		state.usageViewProvider.refreshHistoryPanels();
 	}
 
 	if (e.affectsConfiguration(`${CONFIG_NAMESPACE}.panelSections`)) {
@@ -589,13 +667,15 @@ function handleConfigurationChange(e: vscode.ConfigurationChangeEvent): void {
 	if (formattingChanged) {
 		needsStatusBarRerender = true;
 		needsPanelUpdate = true;
+		state.usageViewProvider.refreshHistoryPanels();
 	}
 
 	const statusBarContentChanged =
 		e.affectsConfiguration(`${CONFIG_NAMESPACE}.statusBarDisplay`) ||
 		e.affectsConfiguration(`${CONFIG_NAMESPACE}.statusBarLimitDisplay`) ||
 		e.affectsConfiguration(`${CONFIG_NAMESPACE}.statusBarCountdown`) ||
-		e.affectsConfiguration(`${CONFIG_NAMESPACE}.statusBarWeeklyReset`);
+		e.affectsConfiguration(`${CONFIG_NAMESPACE}.statusBarWeeklyReset`) ||
+		e.affectsConfiguration(`${CONFIG_NAMESPACE}.tooltipResetTimeline`);
 	if (statusBarContentChanged) {
 		needsStatusBarRerender = true;
 	}
@@ -1120,6 +1200,7 @@ async function refresh(showRefreshing: boolean, options: RefreshOptions = {}): P
 	if (!state || !state.isActive) { return; }
 
 	const currentState = state;
+	currentState.refreshGlobalResetsIfNeeded();
 	const replacedInitialRefresh = currentState.initialRefreshTimeout !== undefined;
 	currentState.clearInitialRefreshTimeout();
 
