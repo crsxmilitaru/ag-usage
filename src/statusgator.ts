@@ -6,19 +6,22 @@ import { MAX_BUFFER_SIZE } from './utils';
 const MAX_REDIRECTS = 3;
 const HEALTH_GRAPH_INTERVAL_MS = 15 * MS_PER_MINUTE;
 
+const HTML_ENTITIES: Record<string, string> = {
+	'&amp;': '&',
+	'&lt;': '<',
+	'&gt;': '>',
+	'&quot;': '"',
+	'&#39;': "'",
+	'&apos;': "'",
+	'&nbsp;': ' '
+};
+
 function decodeHtmlEntities(value: string): string {
-	return value
-		.replace(/&amp;/g, '&')
-		.replace(/&lt;/g, '<')
-		.replace(/&gt;/g, '>')
-		.replace(/&quot;/g, '"')
-		.replace(/&#39;|&apos;/g, "'")
-		.replace(/&nbsp;/g, ' ');
+	return value.replace(/&(?:amp|lt|gt|quot|#39|apos|nbsp);/g, match => HTML_ENTITIES[match]);
 }
 
-function htmlToText(html: string): string {
-	return decodeHtmlEntities(html
-		.replace(/<head\b[^>]*>[\s\S]*?<\/head>/gi, ' ')
+function htmlToText(bodyHtml: string): string {
+	return decodeHtmlEntities(bodyHtml
 		.replace(/<script\b[^>]*>[\s\S]*?<\/script>/gi, ' ')
 		.replace(/<style\b[^>]*>[\s\S]*?<\/style>/gi, ' ')
 		.replace(/<[^>]+>/g, ' ')
@@ -198,10 +201,19 @@ function parseHealthGraphPoints(
 			const bar = rawBar as { v?: unknown; status?: unknown };
 			if (typeof bar.v !== 'number' || !Number.isFinite(bar.v)) { continue; }
 
-			const matchingRanges = outageRanges.filter(range => i >= range.startIndex && i <= range.endIndex);
-			const inOutageRange = matchingRanges.length > 0;
+			let inOutageRange = false;
+			let hasMajorRange = false;
+			for (const range of outageRanges) {
+				if (i >= range.startIndex && i <= range.endIndex) {
+					inOutageRange = true;
+					if (range.isMajor) {
+						hasMajorRange = true;
+						break;
+					}
+				}
+			}
 			const isMajor = inOutageRange
-				? matchingRanges.some(range => range.isMajor)
+				? hasMajorRange
 				: (hasTimelineMajor || hasAnyAlertEvent);
 
 			points.push({

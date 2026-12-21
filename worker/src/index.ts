@@ -64,10 +64,21 @@ function cleanPostText(raw: string): string {
 		.trim();
 }
 
+const TAG_REGEX_CACHE = new Map<string, RegExp>();
+
+function getTagRegex(tag: string): RegExp {
+	let regex = TAG_REGEX_CACHE.get(tag);
+	if (!regex) {
+		const escaped = tag.replace(':', '\\:');
+		regex = new RegExp(`<${escaped}(?:\\s[^>]*)?>([\\s\\S]*?)<\\/${escaped}>`, 'i');
+		TAG_REGEX_CACHE.set(tag, regex);
+	}
+	return regex;
+}
+
 function extractTag(block: string, tagNames: string[]): string {
 	for (const tag of tagNames) {
-		const escaped = tag.replace(':', '\\:');
-		const match = block.match(new RegExp(`<${escaped}(?:\\s[^>]*)?>([\\s\\S]*?)<\\/${escaped}>`, 'i'));
+		const match = block.match(getTagRegex(tag));
 		if (match?.[1]) {
 			return match[1].trim();
 		}

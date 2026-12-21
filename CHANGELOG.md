@@ -1,5 +1,12 @@
 # Changelog
 
+## [2.6.0] - 2026-12-21
+
+- Replaced Most Used Models with Usage overview: a 30-day sidebar summary (totals and daily bar chart) that opens a full editor tab with a persistent time filter, model and project rankings, `ag-usage.usageMetric` (tokens or generations), and hover token breakdowns
+- Replaced the loading spinner with a subtle wave animation
+- Added opt-in notifications for weekly resets, global resets, and service health issues
+- Improved overall performance and startup speed, including background scanning and cached totals for Usage overview
+
 ## [2.5.0] - 2026-12-09
 
 - Added "Global Resets" calendar section to the dashboard panel showing announced global quota resets and limit changes

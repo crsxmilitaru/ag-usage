@@ -12,13 +12,18 @@ export interface PlatformStrategy {
 }
 
 class WindowsPlatform implements PlatformStrategy {
+	private cachedParentPids = new Map<ProcessId, ProcessId | undefined>();
+
 	async getProcesses(): Promise<ProcessInfo[]> {
+		this.cachedParentPids.clear();
+		const targetParentPid = validatePid(process.ppid) ? process.ppid : undefined;
+		const ppidClause = targetParentPid !== undefined ? ` OR ProcessId = ${targetParentPid}` : '';
 		let stdout: string;
 		const escapedLanguageServer = this.escapeLikePattern(PROCESS_IDENTIFIERS.LANGUAGE_SERVER);
 		const escapedHubPort = this.escapeLikePattern(PROCESS_IDENTIFIERS.HUB_PORT);
 		const escapedHubPortUnderscore = this.escapeLikePattern(PROCESS_IDENTIFIERS.HUB_PORT_UNDERSCORE);
 		const escapedCsrfToken = this.escapeLikePattern(PROCESS_IDENTIFIERS.CSRF_TOKEN);
-		const processFilter = `CommandLine LIKE '%${escapedLanguageServer}%' OR CommandLine LIKE '%${escapedHubPort}%' OR CommandLine LIKE '%${escapedHubPortUnderscore}%' OR CommandLine LIKE '%${escapedCsrfToken}%'`;
+		const processFilter = `CommandLine LIKE '%${escapedLanguageServer}%' OR CommandLine LIKE '%${escapedHubPort}%' OR CommandLine LIKE '%${escapedHubPortUnderscore}%' OR CommandLine LIKE '%${escapedCsrfToken}%'${ppidClause}`;
 		try {
 			stdout = await executeCommand('powershell', [
 				'-NoProfile',
@@ -27,15 +32,16 @@ class WindowsPlatform implements PlatformStrategy {
 			]);
 		} catch {
 			try {
+				const wmicPpidClause = targetParentPid !== undefined ? ` or ProcessId = ${targetParentPid}` : '';
 				stdout = await executeCommand('wmic', [
 					'process',
 					'where',
-					`CommandLine like '%${escapedLanguageServer}%' or CommandLine like '%${escapedHubPort}%' or CommandLine like '%${escapedHubPortUnderscore}%' or CommandLine like '%${escapedCsrfToken}%'`,
+					`CommandLine like '%${escapedLanguageServer}%' or CommandLine like '%${escapedHubPort}%' or CommandLine like '%${escapedHubPortUnderscore}%' or CommandLine like '%${escapedCsrfToken}%'${wmicPpidClause}`,
 					'get',
 					'CommandLine,ParentProcessId,ProcessId',
 					'/format:csv'
 				]);
-				return this.parseWmicOutput(stdout);
+				return this.parseWmicOutput(stdout, targetParentPid);
 			} catch (wmicError) {
 				throw new Error(`Failed to query Windows processes. Neither 'powershell' nor 'wmic' are available: ${getErrorMessage(wmicError)}`, { cause: wmicError });
 			}
@@ -58,6 +64,9 @@ class WindowsPlatform implements PlatformStrategy {
 			const parentPid = validatePid(rawParentPid) ? rawParentPid : undefined;
 			const cmd = trimmed.substring(secondSep + 1).trim();
 
+			if (targetParentPid !== undefined && pid === targetParentPid) {
+				this.cachedParentPids.set(pid, parentPid);
+			}
 			if (validatePid(pid) && pid !== process.pid && cmd) {
 				processes.push({ pid, parentPid, cmd });
 			}
@@ -69,6 +78,11 @@ class WindowsPlatform implements PlatformStrategy {
 	async getParentPid(pid: ProcessId): Promise<ProcessId | undefined> {
 		if (!validatePid(pid)) {
 			return undefined;
+		}
+		if (this.cachedParentPids.has(pid)) {
+			const cached = this.cachedParentPids.get(pid);
+			this.cachedParentPids.delete(pid);
+			return cached;
 		}
 		try {
 			const stdout = await executeCommand('powershell', [
@@ -159,7 +173,7 @@ class WindowsPlatform implements PlatformStrategy {
 		return value.replace(/[%_[\]]/g, '[$&]').replace(/'/g, "''");
 	}
 
-	private parseWmicOutput(stdout: string): ProcessInfo[] {
+	private parseWmicOutput(stdout: string, targetParentPid?: ProcessId): ProcessInfo[] {
 		const lines = stdout.trim().split(/\r?\n/);
 		const processes: ProcessInfo[] = [];
 
@@ -179,6 +193,9 @@ class WindowsPlatform implements PlatformStrategy {
 
 			const cmd = trimmed.substring(firstCommaIndex + 1, secondLastCommaIndex).trim();
 
+			if (targetParentPid !== undefined && pid === targetParentPid) {
+				this.cachedParentPids.set(pid, parentPid);
+			}
 			if (validatePid(pid) && pid !== process.pid && cmd) {
 				processes.push({ pid, parentPid, cmd });
 			}
@@ -249,13 +266,8 @@ class UnixPlatform implements PlatformStrategy {
 			})
 			.filter((p): p is ProcessInfo => p !== null);
 
-		const validated: ProcessInfo[] = [];
-		for (const p of candidates) {
-			if (await this.isValidProcess(p.pid, currentUserUid, currentHome)) {
-				validated.push(p);
-			}
-		}
-		return validated;
+		const validity = await Promise.all(candidates.map(p => this.isValidProcess(p.pid, currentUserUid, currentHome)));
+		return candidates.filter((_, index) => validity[index]);
 	}
 
 	async getParentPid(pid: ProcessId): Promise<ProcessId | undefined> {
@@ -282,12 +294,8 @@ class UnixPlatform implements PlatformStrategy {
 		}
 
 		const childPids = await this.getChildPids(pid);
-		const childPorts: number[] = [];
-		for (const childPid of childPids) {
-			const ports = await this.getDirectPorts(childPid);
-			childPorts.push(...ports);
-		}
-		return childPorts;
+		const portLists = await Promise.all(childPids.map(childPid => this.getDirectPorts(childPid)));
+		return portLists.flat();
 	}
 
 	private async getDirectPorts(pid: ProcessId): Promise<number[]> {
@@ -409,24 +417,29 @@ class UnixPlatform implements PlatformStrategy {
 				return [];
 			}
 
-			const ports: number[] = [];
-			for (const tablePath of [`/proc/${pid}/net/tcp`, `/proc/${pid}/net/tcp6`]) {
-				try {
-					const content = await fs.promises.readFile(tablePath, 'utf8');
-					for (const line of content.split('\n').slice(1)) {
-						const parts = line.trim().split(/\s+/);
-						if (parts.length < 10) { continue; }
-						if (parts[3].toUpperCase() !== '0A' || !socketInodes.has(parts[9])) { continue; }
-						const localAddress = parts[1];
-						const colonIndex = localAddress.lastIndexOf(':');
-						if (colonIndex === -1) { continue; }
-						const port = parseInt(localAddress.substring(colonIndex + 1), 16);
-						if (validatePort(port)) {
-							ports.push(port);
-						}
+			const contents = await Promise.all(
+				[`/proc/${pid}/net/tcp`, `/proc/${pid}/net/tcp6`].map(async tablePath => {
+					try {
+						return await fs.promises.readFile(tablePath, 'utf8');
+					} catch {
+						return null;
 					}
-				} catch {
-					continue;
+				})
+			);
+			const ports: number[] = [];
+			for (const content of contents) {
+				if (content === null) { continue; }
+				for (const line of content.split('\n').slice(1)) {
+					const parts = line.trim().split(/\s+/);
+					if (parts.length < 10) { continue; }
+					if (parts[3].toUpperCase() !== '0A' || !socketInodes.has(parts[9])) { continue; }
+					const localAddress = parts[1];
+					const colonIndex = localAddress.lastIndexOf(':');
+					if (colonIndex === -1) { continue; }
+					const port = parseInt(localAddress.substring(colonIndex + 1), 16);
+					if (validatePort(port)) {
+						ports.push(port);
+					}
 				}
 			}
 

@@ -8,6 +8,7 @@ import {
 	DISPLAY_MODE_TO_CATEGORY,
 	MAX_MAX_HISTORY_ITEMS,
 	MAX_REFRESH_INTERVAL_SECONDS,
+	MAX_WEEKLY_RESET_SOON_HOURS,
 	MIN_MAX_HISTORY_ITEMS,
 	MIN_REFRESH_INTERVAL_SECONDS,
 	PANEL_SECTION_IDS,
@@ -15,13 +16,14 @@ import {
 	STATUS_BAR_DISPLAY_ITEMS,
 	STATUS_BAR_PRIORITY
 } from '../constants';
-import { AbsoluteTimeFormat, HistoryLimitDisplayMode, ResetTimeDisplayMode, StatusBarDisplayItem } from '../types';
+import { AbsoluteTimeFormat, HistoryLimitDisplayMode, ResetTimeDisplayMode, StatusBarDisplayItem, UsageMetric } from '../types';
 import {
 	escapeHtml,
 	normalizeMaxHistoryItems,
 	normalizePanelSectionLayout,
 	normalizeRefreshIntervalSeconds,
 	normalizeStatusBarItems,
+	normalizeWeeklyResetSoonHours,
 	PanelSectionSlot,
 	serializePanelSectionLayout
 } from '../utils';
@@ -39,7 +41,10 @@ export const PANEL_SETTING_KEYS = [
 	'statusBarAlignment',
 	'statusBarPriority',
 	'notifyOnFullQuota',
+	'notifyOnGlobalReset',
+	'notifyOnServiceHealthIssue',
 	'lowQuotaNotificationThreshold',
+	'weeklyResetSoonThresholdHours',
 	'resetTimeDisplay',
 	'absoluteTimeFormat',
 	'dateFormatLocale',
@@ -47,6 +52,7 @@ export const PANEL_SETTING_KEYS = [
 	'historyLimitDisplay',
 	'maxHistoryItems',
 	'enablePublicStatus',
+	'usageMetric',
 	'panelSections'
 ] as const;
 
@@ -67,7 +73,10 @@ export interface PanelSettingsState {
 	statusBarAlignment: PanelStatusBarAlignment;
 	statusBarPriority: number;
 	notifyOnFullQuota: boolean;
+	notifyOnGlobalReset: boolean;
+	notifyOnServiceHealthIssue: boolean;
 	lowQuotaNotificationThreshold: number;
+	weeklyResetSoonThresholdHours: number;
 	resetTimeDisplay: ResetTimeDisplayMode;
 	absoluteTimeFormat: AbsoluteTimeFormat;
 	dateFormatLocale: string;
@@ -75,6 +84,7 @@ export interface PanelSettingsState {
 	historyLimitDisplay: HistoryLimitDisplayMode;
 	maxHistoryItems: number;
 	enablePublicStatus: boolean;
+	usageMetric: UsageMetric;
 	panelSections: PanelSectionSlot[];
 	modifiedKeys: PanelSettingKey[];
 }
@@ -121,12 +131,16 @@ function normalizeStatusBarLimitDisplay(value: unknown): PanelStatusBarLimitDisp
 	return 'both';
 }
 
+export function readUsageMetric(config: vscode.WorkspaceConfiguration): UsageMetric {
+	return config.get('usageMetric') === 'generations' ? 'generations' : 'tokens';
+}
+
 export function normalizeHistoryLimitDisplay(value: unknown): HistoryLimitDisplayMode {
 	if (value === '5h' || value === 'weekly') { return value; }
 	return 'both';
 }
 
-function normalizeResetTimeDisplay(value: unknown): ResetTimeDisplayMode {
+export function normalizeResetTimeDisplay(value: unknown): ResetTimeDisplayMode {
 	if (value === 'relative' || value === 'absolute') { return value; }
 	return 'both';
 }
@@ -172,7 +186,10 @@ function collectModifiedKeys(state: Omit<PanelSettingsState, 'modifiedKeys'>): P
 	if (state.statusBarAlignment !== 'Right') { modified.push('statusBarAlignment'); }
 	if (state.statusBarPriority !== STATUS_BAR_PRIORITY) { modified.push('statusBarPriority'); }
 	if (state.notifyOnFullQuota !== false) { modified.push('notifyOnFullQuota'); }
+	if (state.notifyOnGlobalReset !== false) { modified.push('notifyOnGlobalReset'); }
+	if (state.notifyOnServiceHealthIssue !== false) { modified.push('notifyOnServiceHealthIssue'); }
 	if (state.lowQuotaNotificationThreshold !== 0) { modified.push('lowQuotaNotificationThreshold'); }
+	if (state.weeklyResetSoonThresholdHours !== 0) { modified.push('weeklyResetSoonThresholdHours'); }
 	if (state.resetTimeDisplay !== 'both') { modified.push('resetTimeDisplay'); }
 	if (state.absoluteTimeFormat !== '24h') { modified.push('absoluteTimeFormat'); }
 	if (state.dateFormatLocale !== 'default') { modified.push('dateFormatLocale'); }
@@ -180,6 +197,7 @@ function collectModifiedKeys(state: Omit<PanelSettingsState, 'modifiedKeys'>): P
 	if (state.historyLimitDisplay !== 'both') { modified.push('historyLimitDisplay'); }
 	if (state.maxHistoryItems !== DEFAULT_MAX_HISTORY_ITEMS) { modified.push('maxHistoryItems'); }
 	if (state.enablePublicStatus !== true) { modified.push('enablePublicStatus'); }
+	if (state.usageMetric !== 'tokens') { modified.push('usageMetric'); }
 	if (!arraysEqual(serializePanelSectionLayout(state.panelSections), PANEL_SECTION_IDS)) { modified.push('panelSections'); }
 	return modified;
 }
@@ -198,7 +216,10 @@ export function readPanelSettings(): PanelSettingsState {
 		statusBarAlignment: normalizeStatusBarAlignment(config.get<unknown>('statusBarAlignment', 'Right')),
 		statusBarPriority: normalizePriority(config.get<number>('statusBarPriority', STATUS_BAR_PRIORITY)),
 		notifyOnFullQuota: config.get<boolean>('notifyOnFullQuota', false),
+		notifyOnGlobalReset: config.get<boolean>('notifyOnGlobalReset', false),
+		notifyOnServiceHealthIssue: config.get<boolean>('notifyOnServiceHealthIssue', false),
 		lowQuotaNotificationThreshold: normalizeLowQuotaThreshold(config.get<number>('lowQuotaNotificationThreshold', 0)),
+		weeklyResetSoonThresholdHours: normalizeWeeklyResetSoonHours(config.get<number>('weeklyResetSoonThresholdHours', 0)),
 		resetTimeDisplay: normalizeResetTimeDisplay(config.get<unknown>('resetTimeDisplay', 'both')),
 		absoluteTimeFormat: normalizeAbsoluteTimeFormat(config.get<unknown>('absoluteTimeFormat', '24h')),
 		dateFormatLocale: normalizeDateFormatLocale(config.get<unknown>('dateFormatLocale', 'default')),
@@ -206,6 +227,7 @@ export function readPanelSettings(): PanelSettingsState {
 		historyLimitDisplay: normalizeHistoryLimitDisplay(config.get<unknown>('historyLimitDisplay', 'both')),
 		maxHistoryItems: normalizeMaxHistoryItems(config.get<number>('maxHistoryItems', DEFAULT_MAX_HISTORY_ITEMS)),
 		enablePublicStatus: config.get<boolean>('enablePublicStatus', true),
+		usageMetric: readUsageMetric(config),
 		panelSections: normalizePanelSectionLayout(config.get<unknown>('panelSections'))
 	};
 
@@ -223,6 +245,8 @@ function validatePanelSettingValue(key: PanelSettingKey, rawValue: unknown): { v
 		case 'statusBarWeeklyReset':
 		case 'tooltipResetTimeline':
 		case 'notifyOnFullQuota':
+		case 'notifyOnGlobalReset':
+		case 'notifyOnServiceHealthIssue':
 		case 'enableHistoryTracking':
 		case 'enablePublicStatus':
 			return typeof rawValue === 'boolean' ? { value: rawValue } : null;
@@ -240,6 +264,8 @@ function validatePanelSettingValue(key: PanelSettingKey, rawValue: unknown): { v
 		case 'statusBarLimitDisplay':
 		case 'historyLimitDisplay':
 			return rawValue === '5h' || rawValue === 'weekly' || rawValue === 'both' ? { value: rawValue } : null;
+		case 'usageMetric':
+			return rawValue === 'tokens' || rawValue === 'generations' ? { value: rawValue } : null;
 		case 'statusBarAlignment':
 			return rawValue === 'Left' || rawValue === 'Right' ? { value: rawValue } : null;
 		case 'statusBarPriority': {
@@ -250,6 +276,11 @@ function validatePanelSettingValue(key: PanelSettingKey, rawValue: unknown): { v
 		case 'lowQuotaNotificationThreshold': {
 			if (typeof rawValue !== 'number' || !Number.isFinite(rawValue)) { return null; }
 			if (rawValue < 0 || rawValue > 100) { return null; }
+			return { value: Math.round(rawValue) };
+		}
+		case 'weeklyResetSoonThresholdHours': {
+			if (typeof rawValue !== 'number' || !Number.isFinite(rawValue)) { return null; }
+			if (rawValue < 0 || rawValue > MAX_WEEKLY_RESET_SOON_HOURS) { return null; }
 			return { value: Math.round(rawValue) };
 		}
 		case 'resetTimeDisplay':
@@ -447,14 +478,20 @@ function buildLocaleRow(localeValue: string, modified: boolean): string {
 	return `<div class="setting-item" data-setting-row="dateFormatLocale"><label id="label-dateFormatLocale" for="setting-dateFormatLocale" class="setting-label">Date locale</label><p id="hint-dateFormatLocale" class="setting-hint">Region / locale format for dates and times</p><div class="setting-control-row"><div class="setting-dropdown" data-dropdown="dateFormatLocale"><button type="button" id="setting-dateFormatLocale" class="setting-select setting-dropdown-trigger" aria-haspopup="listbox" aria-expanded="false" aria-describedby="hint-dateFormatLocale"><span class="setting-dropdown-value">${escapeHtml(formatLabel(localeValue))}</span>${chevronSvg}</button><ul class="setting-dropdown-menu" role="listbox" aria-labelledby="label-dateFormatLocale" hidden>${optionsHtml}</ul></div>${buildResetButton('dateFormatLocale', 'Date locale', modified)}</div></div>`;
 }
 
-function buildRefreshIntervalRangeRow(refreshInterval: number, modified: boolean): string {
-	const displayValue = refreshInterval > 0 ? `${refreshInterval}s` : 'None';
-	return `<div class="setting-item" data-setting-row="refreshInterval"><div class="setting-row-top"><label for="setting-refreshInterval" class="setting-label">Refresh interval</label><output for="setting-refreshInterval" id="output-refreshInterval" class="setting-range-value">${escapeHtml(displayValue)}</output></div><p id="hint-refreshInterval" class="setting-hint">Periodic timer in seconds</p><div class="setting-control-row"><input type="range" id="setting-refreshInterval" name="refreshInterval" min="0" max="${MAX_REFRESH_INTERVAL_SECONDS}" step="10" value="${refreshInterval}" class="setting-range" aria-describedby="hint-refreshInterval">${buildResetButton('refreshInterval', 'Refresh interval', modified)}</div></div>`;
-}
-
-function buildThresholdRangeRow(threshold: number, modified: boolean): string {
-	const displayValue = threshold > 0 ? `${threshold}%` : 'Off';
-	return `<div class="setting-item" data-setting-row="lowQuotaNotificationThreshold"><div class="setting-row-top"><label for="setting-lowQuotaNotificationThreshold" class="setting-label">Low quota alert</label><output for="setting-lowQuotaNotificationThreshold" id="output-lowQuotaNotificationThreshold" class="setting-range-value">${escapeHtml(displayValue)}</output></div><p id="hint-lowQuotaNotificationThreshold" class="setting-hint">Warn when quota drops below this threshold</p><div class="setting-control-row"><input type="range" id="setting-lowQuotaNotificationThreshold" name="lowQuotaNotificationThreshold" min="0" max="100" step="1" value="${threshold}" class="setting-range" aria-describedby="hint-lowQuotaNotificationThreshold">${buildResetButton('lowQuotaNotificationThreshold', 'Low quota alert', modified)}</div></div>`;
+function buildRangeRow(options: {
+	key: PanelSettingKey;
+	label: string;
+	hint: string;
+	value: number;
+	max: number;
+	step: number;
+	unit: string;
+	zeroLabel: string;
+	modified: boolean;
+}): string {
+	const { key, label, hint, value, max, step, unit, zeroLabel, modified } = options;
+	const displayValue = value > 0 ? `${value}${unit}` : zeroLabel;
+	return `<div class="setting-item" data-setting-row="${key}"><div class="setting-row-top"><label for="setting-${key}" class="setting-label">${escapeHtml(label)}</label><output for="setting-${key}" id="output-${key}" class="setting-range-value">${escapeHtml(displayValue)}</output></div><p id="hint-${key}" class="setting-hint">${escapeHtml(hint)}</p><div class="setting-control-row"><input type="range" id="setting-${key}" name="${key}" min="0" max="${max}" step="${step}" value="${value}" class="setting-range" data-unit="${escapeHtml(unit)}" data-zero-label="${escapeHtml(zeroLabel)}" aria-describedby="hint-${key}">${buildResetButton(key, label, modified)}</div></div>`;
 }
 
 function buildSettingsSection(title: string, rows: string[]): string {
@@ -481,7 +518,17 @@ export function buildSettingsView(settings: PanelSettingsState): string {
 				checked: settings.pauseWhenUnfocused,
 				modified: modified.has('pauseWhenUnfocused')
 			}),
-			buildRefreshIntervalRangeRow(settings.refreshInterval, modified.has('refreshInterval'))
+			buildRangeRow({
+				key: 'refreshInterval',
+				label: 'Refresh interval',
+				hint: 'Periodic timer in seconds',
+				value: settings.refreshInterval,
+				max: MAX_REFRESH_INTERVAL_SECONDS,
+				step: 10,
+				unit: 's',
+				zeroLabel: 'None',
+				modified: modified.has('refreshInterval')
+			})
 		]),
 		buildSettingsSection('Status Bar', [
 			buildStatusBarItemsFieldset(settings.statusBarDisplay, modified.has('statusBarDisplay')),
@@ -575,7 +622,43 @@ export function buildSettingsView(settings: PanelSettingsState): string {
 				checked: settings.notifyOnFullQuota,
 				modified: modified.has('notifyOnFullQuota')
 			}),
-			buildThresholdRangeRow(settings.lowQuotaNotificationThreshold, modified.has('lowQuotaNotificationThreshold'))
+			buildToggleRow({
+				key: 'notifyOnGlobalReset',
+				label: 'Global reset landed',
+				hint: 'Notify when a new global quota reset is announced',
+				checked: settings.notifyOnGlobalReset,
+				modified: modified.has('notifyOnGlobalReset')
+			}),
+			buildToggleRow({
+				key: 'notifyOnServiceHealthIssue',
+				label: 'Service health issues',
+				hint: 'Notify when Antigravity service health is degraded or down',
+				checked: settings.notifyOnServiceHealthIssue,
+				modified: modified.has('notifyOnServiceHealthIssue'),
+				disabled: !settings.enablePublicStatus
+			}),
+			buildRangeRow({
+				key: 'lowQuotaNotificationThreshold',
+				label: 'Low quota alert',
+				hint: 'Warn when quota drops below this threshold',
+				value: settings.lowQuotaNotificationThreshold,
+				max: 100,
+				step: 1,
+				unit: '%',
+				zeroLabel: 'Off',
+				modified: modified.has('lowQuotaNotificationThreshold')
+			}),
+			buildRangeRow({
+				key: 'weeklyResetSoonThresholdHours',
+				label: 'Weekly reset soon',
+				hint: 'Notify when a weekly quota resets before this threshold',
+				value: settings.weeklyResetSoonThresholdHours,
+				max: MAX_WEEKLY_RESET_SOON_HOURS,
+				step: 1,
+				unit: 'h',
+				zeroLabel: 'Off',
+				modified: modified.has('weeklyResetSoonThresholdHours')
+			})
 		]),
 		buildSettingsSection('Dashboard &amp; Data', [
 			buildToggleRow({
@@ -615,6 +698,17 @@ export function buildSettingsView(settings: PanelSettingsState): string {
 				hint: 'Fetch public Google Antigravity status from StatusGator',
 				checked: settings.enablePublicStatus,
 				modified: modified.has('enablePublicStatus')
+			}),
+			buildSegmentedRow({
+				key: 'usageMetric',
+				label: 'Usage metric',
+				hint: 'Rank models and projects by',
+				value: settings.usageMetric,
+				modified: modified.has('usageMetric'),
+				choices: [
+					{ value: 'tokens', label: 'Tokens' },
+					{ value: 'generations', label: 'Generations' }
+				]
 			}),
 			buildPanelSectionsFieldset(settings.panelSections, modified.has('panelSections'))
 		])

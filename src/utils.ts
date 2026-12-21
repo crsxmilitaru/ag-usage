@@ -10,6 +10,7 @@ import {
 	MAX_PID_32BIT_SIGNED,
 	MAX_PORT,
 	MAX_REFRESH_INTERVAL_SECONDS,
+	MAX_WEEKLY_RESET_SOON_HOURS,
 	MIN_MAX_HISTORY_ITEMS,
 	MIN_PORT,
 	MIN_REFRESH_INTERVAL_SECONDS,
@@ -25,7 +26,7 @@ import {
 	SERVER_STARTUP_TOLERANCE_MINUTES,
 	STATUS_BAR_DISPLAY_ITEMS
 } from './constants';
-import { QuotaBucket, QuotaGroup, StatusBarDisplayItem } from './types';
+import { QuotaBucket, QuotaGroup, StatusBarDisplayItem, TokenUsage } from './types';
 
 export const MAX_BUFFER_SIZE = 1024 * 1024;
 
@@ -55,6 +56,13 @@ export function normalizeMaxHistoryItems(rawMax: unknown): number {
 		return DEFAULT_MAX_HISTORY_ITEMS;
 	}
 	return Math.min(MAX_MAX_HISTORY_ITEMS, Math.max(MIN_MAX_HISTORY_ITEMS, Math.floor(rawMax)));
+}
+
+export function normalizeWeeklyResetSoonHours(value: unknown): number {
+	if (typeof value !== 'number' || !Number.isFinite(value)) {
+		return 0;
+	}
+	return Math.min(MAX_WEEKLY_RESET_SOON_HOURS, Math.max(0, Math.round(value)));
 }
 
 export function normalizeStatusBarItems(rawDisplay: unknown): StatusBarDisplayItem[] {
@@ -239,6 +247,10 @@ export interface PanelSectionSlot {
 	hidden: boolean;
 }
 
+export function totalTokenCount(tokens?: TokenUsage): number {
+	return tokens ? tokens.input + tokens.cached + tokens.output : 0;
+}
+
 function isPanelSectionId(value: string): value is PanelSectionId {
 	return (PANEL_SECTION_IDS as readonly string[]).includes(value);
 }
@@ -269,12 +281,21 @@ export function normalizePanelSectionLayout(value: unknown): PanelSectionSlot[] 
 	}
 	const seen = new Set<PanelSectionId>();
 	const result: PanelSectionSlot[] = [];
+	const hasUsage = value.includes('usage') || value.includes('!usage');
+	const legacyVisible = value.includes('models') || value.includes('projects');
 	for (const item of value) {
 		if (typeof item !== 'string') {
 			continue;
 		}
 		const hidden = item.startsWith(HIDDEN_SECTION_PREFIX);
 		const raw = hidden ? item.slice(HIDDEN_SECTION_PREFIX.length) : item;
+		if (raw === 'models' || raw === 'projects') {
+			if (!hasUsage && !seen.has('usage') && (!hidden || !legacyVisible)) {
+				seen.add('usage');
+				result.push({ id: 'usage', hidden });
+			}
+			continue;
+		}
 		if (!isPanelSectionId(raw) || seen.has(raw)) {
 			continue;
 		}

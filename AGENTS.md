@@ -20,7 +20,8 @@ AG Usage (`ag-usage`) is a Visual Studio Code extension designed to monitor and 
 - `src/panel/`: Webview panel provider and dashboard rendering modules:
 - `src/panel/index.ts`: `UsageViewProvider` implementing `vscode.WebviewViewProvider`, HTML assembly, and customizable section layout handling.
 - `src/panel/cards.ts`: Plan/credits top row, quota cards, bucket progress bars, and history sparklines/lists.
-- `src/panel/widgets.ts`: StatusGator health chart, reset timeline widget, usage activity heatmap, global resets calendar, and most used models section.
+- `src/panel/widgets.ts`: StatusGator health chart, reset timeline widget, usage activity heatmap, and global resets calendar.
+- `src/panel/usage.ts`: Renders the sidebar Usage overview summary (30-day totals and daily chart) and the full editor tab (time filter, totals, daily chart, model and project rankings split into top three and Others, and hover token breakdowns).
 - `src/panel/screens.ts`: Loading, not-found, and error screens, inline error and support banners, fallback error HTML, and tooltip attribute builders.
 - `src/panel/styles.ts`: Dashboard CSS styles.
 - `src/panel/script.ts`: Client-side webview interaction script.
@@ -32,10 +33,12 @@ AG Usage (`ag-usage`) is a Visual Studio Code extension designed to monitor and 
 - `src/historyStorage.ts`: Shared disk persistence (`HistoryStorage`) for syncing quota history and daily usage across IDE windows.
 - `src/globalResets.ts`: Runtime remote fetcher and validator for `globalResets.json` with `globalState` cache.
 - `src/supportBanner.ts`: State management for the dashboard support banner (`SupportBannerState`): panel-open threshold and dismissal, persisted in global state.
-- `src/modelusage.ts`: Local model usage scanner. Parses SQLite `gen_metadata` generation records across Antigravity storage directories (`~/.gemini/antigravity`, `~/.gemini/antigravity-ide`, `~/.gemini/antigravity-cli`) and aggregates per-model, per-thinking-level generation counts for the "Most Used Models" panel section.
+- `src/modelusage.ts`: Manages the background `ModelUsageScanner` worker thread, refresh caching, and `node:sqlite` unavailability handling.
+- `src/modelUsageWorker.ts`: Worker thread that scans local Antigravity conversation databases in read-only mode with `node:sqlite`, caches per-file records by database and WAL stats, and aggregates usage by local calendar period.
+- `src/usageMetadata.ts`: Decodes generation metadata, matches step timestamps, and reads workspace URIs. Keep binary field parsing here.
 - `src/formatter.ts`: Helper functions for formatting dates, times, relative countdowns, quota percentages, connection error details, and error tooltips.
 - `src/timeline.ts`: Shared weekly reset timeline model builder, day/position math, dot clustering, and category color metadata used by both the dashboard widget and status bar tooltip.
-- `src/notifications.ts`: Quota alerts and threshold notifications (`NotificationManager`) for full quota refills and low quota warnings.
+- `src/notifications.ts`: Quota and status alerts (`NotificationManager`) for full quota refills, low quota warnings, weekly reset soon reminders, global resets, and service health issues.
 - `src/statusgator.ts`: Public service status monitor. Scrapes and parses Google Antigravity service health and outage reports from StatusGator.
 - `src/environment.ts`: Environment detection helper (e.g., detects if running inside Antigravity IDE or standard VS Code).
 - `src/platform.ts`: Cross-platform process query strategies (`WindowsPlatform` and `UnixPlatform`) for querying OS processes and parsing network ports.
@@ -74,6 +77,13 @@ AG Usage (`ag-usage`) is a Visual Studio Code extension designed to monitor and 
 - New settings must be defined in the `contributes.configuration` section of `package.json`.
 - Access configuration using `vscode.workspace.getConfiguration('ag-usage')`.
 - Handle configuration updates dynamically in the `vscode.workspace.onDidChangeConfiguration` event listener.
+
+### Usage overview
+
+- Keep `ag-usage.usageMetric` independent of the time filter. Tokens are the default ranking metric. Keep the sidebar summary on the last 30 days and persist the editor tab's time range in extension global state (defaulting to the last 30 days).
+- Count fresh input, cached input and output once. Thinking tokens are part of output. Keep generation counts separate when token counts are unavailable.
+- Include undated generations only in All time. Compute shares against the full period total, including usage that cannot be attributed to a model or project.
+- Keep the dashboard section ID `usage` consistent across the manifest, section constants and panel renderer. Preserve saved layouts that use the older `models` or `projects` IDs.
 
 ## Development Workflow
 

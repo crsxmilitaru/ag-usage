@@ -46,7 +46,7 @@ export function buildCustomTooltipElement(): string {
 }
 
 export function buildInitialLoadingScreen(): string {
-	return '<div class="panel-loading-screen" role="status" aria-live="polite"><div class="panel-loading-spinner" aria-hidden="true"></div><div><div class="panel-loading-title">Connecting to Antigravity</div><div class="panel-loading-subtitle">Finding the local usage API and loading quota data.</div></div></div>';
+	return '<div class="panel-loading-screen panel-loading-screen--waves" role="status" aria-live="polite"><canvas class="panel-loading-canvas" aria-hidden="true"></canvas><div class="panel-loading-content"><div class="panel-loading-title">Connecting to Antigravity</div><div class="panel-loading-subtitle">Finding the local usage API and loading quota data.</div></div></div>';
 }
 
 export function buildNotFoundScreen(): string {

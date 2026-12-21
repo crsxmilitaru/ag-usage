@@ -22,13 +22,22 @@
 
 ## ✨ Features
 
-- **Webview panel**: Includes a dashboard showing your current model quotas, Extra Credits, reset timeline, most used models, StatusGator public health information, an interactive usage history log with trend sparklines, and a usage activity heatmap with monthly navigation.
+- **Live sync & auto-refresh**: Automatically syncs usage after Antigravity AI turns, when quota reset timers expire, and when refocusing the window, alongside periodic polling every 60 seconds by default. Background refreshes pause when the IDE window is unfocused by default.
+- **Shared history**: Quota history and daily usage are stored in `~/.gemini/ag-usage/history.json` and stay synced across multiple Antigravity IDE windows, profiles, and VS Code instances.
+- **Works in VS Code too**: Detects both the Antigravity IDE's `language_server` process and the `agy` hub started by the Google Antigravity extension for VS Code.
+- **Cross-platform**: Fully compatible with **Windows**, **macOS**, and **Linux**.
+
+### Dashboard panel
+
+- **Plan & Extra Credits**: Displays your current Antigravity plan and remaining Extra Credits.
+
+- **Service health**: Shows public Google Antigravity service health and outage reports from StatusGator.
 
   <p align="center">
-    <img src="https://raw.githubusercontent.com/crsxmilitaru/ag-usage/main/assets/panel.png" alt="AG Usage Dashboard Panel Preview" width="800">
+    <img src="https://raw.githubusercontent.com/crsxmilitaru/ag-usage/main/assets/service-health.png" alt="AG Usage Service Health Preview" width="368">
   </p>
 
-- **Customizable dashboard layout**: Reorder or hide dashboard sections from the in-panel settings view or via extension settings.
+- **Quota cards & history**: Displays your current model quotas alongside an interactive usage history log with trend sparklines.
 
 - **Reset timeline**: Displays a visual timeline of upcoming weekly quota resets across days.
 
@@ -36,20 +45,33 @@
     <img src="https://raw.githubusercontent.com/crsxmilitaru/ag-usage/main/assets/calendar.png" alt="AG Usage Reset Timeline Preview" width="368">
   </p>
 
-- **Usage activity & global resets**: Track your daily usage intensity with an interactive monthly heatmap, and view official Antigravity global quota resets and limit changes on a dedicated monthly calendar.
+- **Usage overview**: Shows your **Last 30 days** totals (tokens, generations, and chats) and a daily bar chart in the sidebar. Click it to open the full **Usage Overview** editor tab with time filters (**Today**, **Last 7 days**, **Last 30 days**, **All time**) and **By model** / **By project** rankings with hover token breakdowns.
+
+  <p align="center">
+    <img src="https://raw.githubusercontent.com/crsxmilitaru/ag-usage/main/assets/usage-overview.png" alt="AG Usage Overview Preview" width="368">
+  </p>
+
+- **Usage activity**: Tracks your daily usage intensity with an interactive monthly heatmap.
 
   <p align="center">
     <img src="https://raw.githubusercontent.com/crsxmilitaru/ag-usage/main/assets/activity.png" alt="AG Usage Activity Heatmap Preview" width="368">
+  </p>
+
+- **Global resets**: Displays official Antigravity global quota resets and limit changes on a dedicated monthly calendar.
+
+  <p align="center">
     <img src="https://raw.githubusercontent.com/crsxmilitaru/ag-usage/main/assets/global-resets.png" alt="AG Usage Global Resets Calendar Preview" width="368">
   </p>
 
-- **Status bar integration**: Displays a configurable status bar item showing your model quota usage.
+- **Customizable layout**: Lets you reorder or hide dashboard sections from the in-panel settings view or via extension settings.
+
+### Status bar item
+
+- **Configurable display**: Shows your model quota usage directly in the status bar.
 
   <p align="center">
     <img src="https://raw.githubusercontent.com/crsxmilitaru/ag-usage/main/assets/statusbar.png" alt="AG Usage Status Bar Preview" height="32">
   </p>
-
-- **Live sync & auto-refresh**: Automatically syncs usage after Antigravity AI turns, when quota reset timers expire, and when refocusing the window, alongside periodic polling every 60 seconds by default. Background refreshes pause when the IDE window is unfocused by default.
 
 - **Detailed tooltip**: Hover over the status bar item to see a detailed breakdown, visual progress bars, and the weekly reset timeline for model categories (as they are calculated by Antigravity):
   - **Gemini** - Gemini Pro and Gemini Flash models
@@ -61,20 +83,13 @@
 
 - **Quota reset timer**: Each model category displays the time remaining until quota resets. Time is displayed only when the Antigravity quota reset timer is triggered (first use of the AI model after a 100% usage).
 
-- **Cross-platform**: Fully compatible with **Windows**, **macOS**, and **Linux**.
-
-- **Works in VS Code too**: Detects both the Antigravity IDE's `language_server` process and the `agy` hub started by the Google Antigravity extension for VS Code.
-
-- **Shared history**: Quota history and daily usage are stored in `~/.gemini/ag-usage/history.json` and stay synced across multiple Antigravity IDE windows, profiles, and VS Code instances.
-
-
 ## 📖 Usage
 
 1. **Install** the extension.
 2. Make sure the **Antigravity IDE** or the **Antigravity extension for VS Code** ([`google.google-antigravity`](https://marketplace.visualstudio.com/items?itemName=Google.google-antigravity)) is running and logged in.
 3. Look for the 🚀 icon in the right part of the bottom status bar.
-4. **Hover** over the icon to view detailed usage per model category.
-5. **Click** the icon to refresh data manually.
+4. **Hover** over the icon to view detailed usage per model category, or **click** it to refresh data manually.
+5. Open the **AG Usage** view in the Activity Bar to access the full dashboard panel.
 
 ## 📝 Configuration
 
@@ -107,7 +122,13 @@
 
 - `ag-usage.notifyOnFullQuota`: Show a notification when a model category's quota refills to 100%. Default is `false`.
 
+- `ag-usage.notifyOnGlobalReset`: Show a notification when a new global quota reset announcement lands. Default is `false`.
+
+- `ag-usage.notifyOnServiceHealthIssue`: Show a notification when Google Antigravity service health is degraded or down (requires `ag-usage.enablePublicStatus`). Default is `false`.
+
 - `ag-usage.lowQuotaNotificationThreshold`: Percentage threshold to show a warning when quota drops below this value. Default is `0` (disabled). Set to a value like `10` to enable.
+
+- `ag-usage.weeklyResetSoonThresholdHours`: Hours before a weekly quota reset to show a notification (`1` to `72`). Default is `0` (disabled).
 
 - `ag-usage.resetTimeDisplay`: How to display the quota reset time. Options: `relative`, `absolute`, `both` (default).
 
@@ -121,7 +142,9 @@
 
 - `ag-usage.enablePublicStatus`: Fetch public Google Antigravity service health from StatusGator. When disabled, the dashboard only checks the local usage API. Default is `true`.
 
-- `ag-usage.panelSections`: Dashboard section order (`plan`, `health`, `quotas`, `resets`, `models`, `activity`, `globalResets`). Prefix a section with `!` to hide it (for example `!health`). Reorder or hide sections from the in-panel settings view, or edit this list in settings. Default is all seven in that order.
+- `ag-usage.usageMetric`: Rank models and projects by `tokens` (default) or `generations`. If token counts are unavailable, select **Generations** to see rankings.
+
+- `ag-usage.panelSections`: Dashboard section order (`plan`, `health`, `quotas`, `resets`, `usage`, `activity`, `globalResets`). Prefix a section with `!` to hide it (for example `!health`). Reorder or hide sections from the in-panel settings view, or edit this list in settings. Default is all seven in that order.
 
 - `ag-usage.maxHistoryItems`: Maximum number of history items to persist per group. Default is `50`.
 
@@ -131,21 +154,22 @@
 
 - `ag-usage.openSettings`: Opens the AG Usage configuration page.
 
-- `ag-usage.openPanel`: Opens the AG Usage detailed webview panel that shows current quotas and history of quota changes.
+- `ag-usage.openPanel`: Opens the AG Usage dashboard sidebar.
 
-- `ag-usage.exportHistory`: Export the metadata history log to a JSON file (available in the dashboard title bar).
+- `ag-usage.exportHistory`: Exports the metadata history log to a JSON file (available in the dashboard title bar).
 
 ## 🔒 Security & Privacy
 
 - **Local quota communication:** The extension reads quota data from your local Antigravity process over localhost.
 - **Public status & global resets:** The dashboard fetches public Google Antigravity service health from StatusGator (controlled by `ag-usage.enablePublicStatus`) and announced global quota resets.
+- **Usage overview:** The extension reads local Antigravity conversation databases in read-only mode. Model and project rankings are calculated locally.
 - **Limited local persistence:** It stores quota history and daily usage metadata locally in `~/.gemini/ag-usage/history.json` (category, quota delta, timestamps, reset time) to power the history chart and activity heatmap across IDE instances.
 
 ## 📝 Notes
 
 - Data from server may have a 3-5 minute margin of error. This can result in a "Soon" status or temporary delays in quota synchronization.
 
-- At the moment, it is not possible to retrieve the actual token quota.
+- Usage overview requires `node:sqlite` in the extension host and readable local conversation databases. The token counts show recorded consumption. They cannot tell you how many tokens remain in your quota.
 
 - Starting with Antigravity 1.18.3, native quota tracking is available under the `Antigravity User Settings > Models` page.
 
@@ -162,6 +186,7 @@
   <a href="https://www.paypal.com/donate?hosted_button_id=MZQS5CZ68NGEW">
     <img src="https://www.paypalobjects.com/en_US/i/btn/btn_donateCC_LG.gif" alt="Donate with PayPal" />
   </a>
+</p>
 
 ---
 

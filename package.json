@@ -1,6 +1,6 @@
 {
   "name": "ag-usage",
-  "version": "2.5.0",
+  "version": "2.6.0",
   "displayName": "AG Usage",
   "description": "Track usage of Antigravity AI models",
   "author": "Cristian Militaru",
@@ -87,6 +87,11 @@
         "command": "ag-usage.closePanelSettings",
         "title": "Done Editing Settings",
         "icon": "$(check)"
+      },
+      {
+        "command": "ag-usage.openSupportDialog",
+        "title": "Support AG Usage",
+        "icon": "$(star)"
       }
     ],
     "configuration": {
@@ -162,12 +167,29 @@
           "default": false,
           "description": "Show a notification when a model category's quota refills to 100%."
         },
+        "ag-usage.notifyOnGlobalReset": {
+          "type": "boolean",
+          "default": false,
+          "description": "Show a notification when a new global quota reset announcement lands."
+        },
+        "ag-usage.notifyOnServiceHealthIssue": {
+          "type": "boolean",
+          "default": false,
+          "description": "Show a notification when Google Antigravity service health is degraded or down."
+        },
         "ag-usage.lowQuotaNotificationThreshold": {
           "type": "number",
           "default": 0,
           "minimum": 0,
           "maximum": 100,
           "description": "Percentage threshold to show a notification when quota drops below this value. Set to 0 to disable notification."
+        },
+        "ag-usage.weeklyResetSoonThresholdHours": {
+          "type": "number",
+          "default": 0,
+          "minimum": 0,
+          "maximum": 72,
+          "description": "Hours before a weekly quota reset to show a notification (1 to 72). Set to 0 to disable notification."
         },
         "ag-usage.resetTimeDisplay": {
           "type": "string",
@@ -248,6 +270,12 @@
           "default": true,
           "description": "Fetch public Google Antigravity service health from StatusGator."
         },
+        "ag-usage.usageMetric": {
+          "type": "string",
+          "enum": ["tokens", "generations"],
+          "default": "tokens",
+          "description": "Rank models and projects by tokens (input, cached input and output) or generations."
+        },
         "ag-usage.panelSections": {
           "type": "array",
           "items": {
@@ -257,14 +285,18 @@
               "health",
               "quotas",
               "resets",
+              "usage",
               "models",
+              "projects",
               "activity",
               "globalResets",
               "!plan",
               "!health",
               "!quotas",
               "!resets",
+              "!usage",
               "!models",
+              "!projects",
               "!activity",
               "!globalResets"
             ]
@@ -274,7 +306,7 @@
             "health",
             "quotas",
             "resets",
-            "models",
+            "usage",
             "activity",
             "globalResets"
           ],
@@ -320,8 +352,8 @@
   },
   "scripts": {
     "vscode:prepublish": "npm run compile",
-    "compile": "esbuild ./src/extension.ts --bundle --outfile=out/extension.js --external:vscode --format=cjs --platform=node --minify --tree-shaking=true",
-    "watch": "esbuild ./src/extension.ts --bundle --outfile=out/extension.js --external:vscode --format=cjs --platform=node --sourcemap --watch",
+    "compile": "esbuild ./src/extension.ts ./src/modelUsageWorker.ts --bundle --outdir=out --external:vscode --format=cjs --platform=node --minify --tree-shaking=true",
+    "watch": "esbuild ./src/extension.ts ./src/modelUsageWorker.ts --bundle --outdir=out --external:vscode --format=cjs --platform=node --sourcemap --watch",
     "package": "npx @vscode/vsce package --no-dependencies",
     "convert-svg": "node scripts/convert-svg.js",
     "lint": "eslint .",

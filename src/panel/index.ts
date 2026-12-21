@@ -18,7 +18,7 @@ import { isAntigravityIde } from '../environment';
 import { getAbsoluteTimeFormat, resolveLocale } from '../formatter';
 import { QuotaHistory } from '../history';
 import { SupportBannerState } from '../supportBanner';
-import { AbsoluteTimeFormat, GlobalResetsData, HistoryLimitDisplayMode, ModelUsageSummary, PublicServiceStatus, ServiceStatus, UsageStatistics } from '../types';
+import { AbsoluteTimeFormat, GlobalResetsData, HistoryLimitDisplayMode, ModelUsageSummary, PublicServiceStatus, QuotaGroup, ResetTimeDisplayMode, ServiceStatus, UsageMetric, UsageRange, UsageStatistics } from '../types';
 import {
 	escapeHtml,
 	getErrorMessage,
@@ -36,10 +36,12 @@ import {
 	buildNotFoundScreen,
 	buildSupportBanner
 } from './screens';
-import { getHistoryPanelScript, getPanelScript } from './script';
+import { getHistoryPanelScript, getPanelScript, getUsagePanelScript } from './script';
 import {
 	buildSettingsView,
 	normalizeHistoryLimitDisplay,
+	normalizeResetTimeDisplay,
+	readUsageMetric,
 	PanelSettingsState,
 	readPanelSettings,
 	resetAllPanelSettings,
@@ -49,7 +51,8 @@ import {
 import { getSettingsScript } from './settingsScript';
 import { getSettingsStyles } from './settingsStyles';
 import { getPanelStyles } from './styles';
-import { buildGlobalResetsSection, buildHeatmapSection, buildModelUsageSection, buildPublicHealthChart, buildResetCalendarSection } from './widgets';
+import { buildGlobalResetsSection, buildHeatmapSection, buildPublicHealthChart, buildResetCalendarSection } from './widgets';
+import { buildUsageOverview, buildUsagePanelBody, isUsageRange } from './usage';
 
 interface CalendarMonthState {
 	month: number;
@@ -91,6 +94,7 @@ interface PanelBuildContext {
 	statsData: UsageStatistics | null;
 	history: QuotaHistory;
 	historyLimitDisplay: HistoryLimitDisplayMode;
+	resetTimeDisplay: ResetTimeDisplayMode;
 	heatmapMonth: number;
 	heatmapYear: number;
 	globalResetsMonth: number;
@@ -98,8 +102,27 @@ interface PanelBuildContext {
 	locale?: string;
 	timeFormat: AbsoluteTimeFormat;
 	publicServiceStatus: PublicServiceStatus | null;
+	usageMetric: UsageMetric;
 	modelUsage: ModelUsageSummary | null;
 	globalResets: GlobalResetsData | null;
+}
+
+interface HistoryPanelInputState {
+	history: QuotaHistory;
+	historyVersion: number;
+	group: QuotaGroup | undefined;
+	locale?: string;
+	timeFormat: AbsoluteTimeFormat;
+	historyLimitDisplay: HistoryLimitDisplayMode;
+	resetTimeDisplay: ResetTimeDisplayMode;
+}
+
+interface UsagePanelInputState {
+	ranges: ModelUsageSummary['ranges'] | null;
+	day: string;
+	usageMetric: UsageMetric;
+	usageRange: UsageRange;
+	locale?: string;
 }
 
 interface PanelRenderOptions {
@@ -123,15 +146,16 @@ function buildPanelSectionContent(id: PanelSectionId, ctx: PanelBuildContext): s
 			const cards = buildQuotaCards(ctx.statsData, ctx.history, {
 				locale: ctx.locale,
 				timeFormat: ctx.timeFormat,
-				historyLimitDisplay: ctx.historyLimitDisplay
+				historyLimitDisplay: ctx.historyLimitDisplay,
+				resetTimeDisplay: ctx.resetTimeDisplay
 			});
 			if (!cards) { return ''; }
 			return `<div class="section"><div class="quota-grid">${cards}</div></div>`;
 		}
 		case 'resets':
 			return buildResetCalendarSection(ctx.statsData, ctx.locale, ctx.timeFormat);
-		case 'models':
-			return buildModelUsageSection(ctx.modelUsage);
+		case 'usage':
+			return buildUsageOverview(ctx.modelUsage, ctx.usageMetric, ctx.locale);
 		case 'activity':
 			return buildHeatmapSection(ctx.history.getDailyUsage(), ctx.heatmapMonth, ctx.heatmapYear, ctx.locale);
 		case 'globalResets':
@@ -202,6 +226,11 @@ function buildHistoryPanelHtml(category: string, bodyContent: string): string {
 	return `<!DOCTYPE html><html lang="en"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1.0"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'nonce-${nonce}';"><title>${escapeHtml(category)} History</title><style>${getPanelStyles()}</style></head><body class="history-page-body">${bodyContent}<script nonce="${nonce}">${getHistoryPanelScript()}</script></body></html>`;
 }
 
+function buildUsagePanelHtml(bodyContent: string): string {
+	const nonce = crypto.randomBytes(16).toString('base64');
+	return `<!DOCTYPE html><html lang="en"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1.0"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'nonce-${nonce}';"><title>Usage Overview</title><style>${getPanelStyles()}</style></head><body class="history-page-body">${bodyContent}${buildCustomTooltipElement()}<script nonce="${nonce}">${getUsagePanelScript()}</script></body></html>`;
+}
+
 export class UsageViewProvider implements vscode.WebviewViewProvider {
 	public static readonly viewType = 'ag-usage.sidebarPanel';
 	private view?: vscode.WebviewView;
@@ -210,6 +239,7 @@ export class UsageViewProvider implements vscode.WebviewViewProvider {
 	private lastServiceStatus: ServiceStatus = 'disconnected';
 	private lastErrorMessage: string | null = null;
 	private publicServiceStatus: PublicServiceStatus | null = null;
+	private usageRange: UsageRange;
 	private modelUsage: ModelUsageSummary | null = null;
 	private globalResets: GlobalResetsData | null = null;
 	private lastUpdatedAt: number = Date.now();
@@ -218,18 +248,28 @@ export class UsageViewProvider implements vscode.WebviewViewProvider {
 	private settingsOpen = false;
 	private readonly supportBanner: SupportBannerState;
 	private renderedMode: 'dashboard' | 'settings' | null = null;
+	private viewDirty = false;
 	private notifiedVisible = false;
 	private settingsMutationQueue: Promise<void> = Promise.resolve();
 	private pendingSettingsMutations = 0;
 	private viewDisposables: vscode.Disposable[] = [];
 	private historyPanels = new Map<string, vscode.WebviewPanel>();
 	private historyPanelBodyCache = new Map<string, string>();
+	private historyPanelInputCache = new Map<string, HistoryPanelInputState>();
+	private usagePanel?: vscode.WebviewPanel;
+	private usagePanelBodyCache: string | null = null;
+	private usagePanelInputCache: UsagePanelInputState | null = null;
 	public onHistoryChanged?: (history: QuotaHistory) => void;
 	public onDidBecomeVisible?: () => void;
 	public log?: (message: string, error?: unknown) => void;
 
-	constructor(supportBanner: SupportBannerState) {
+	constructor(
+		supportBanner: SupportBannerState,
+		saved: unknown,
+		private readonly saveUsageRange: (range: UsageRange) => Promise<void>
+	) {
 		this.supportBanner = supportBanner;
+		this.usageRange = isUsageRange(saved) ? saved : '30d';
 	}
 
 	public resolveWebviewView(
@@ -251,6 +291,7 @@ export class UsageViewProvider implements vscode.WebviewViewProvider {
 			if (this.view === webviewView) {
 				this.view = undefined;
 				this.renderedMode = null;
+				this.viewDirty = false;
 				this.notifiedVisible = false;
 				this.setSettingsOpen(false, false);
 			}
@@ -261,7 +302,7 @@ export class UsageViewProvider implements vscode.WebviewViewProvider {
 			if (webviewView.visible) {
 				const bannerWasVisible = this.supportBanner.isVisible;
 				this.supportBanner.recordPanelOpen();
-				if (this.supportBanner.isVisible && !bannerWasVisible) {
+				if (this.viewDirty || (this.supportBanner.isVisible && !bannerWasVisible)) {
 					this.updateView();
 				}
 				this.notifyVisible();
@@ -282,6 +323,8 @@ export class UsageViewProvider implements vscode.WebviewViewProvider {
 				if (typeof message.category === 'string' && message.category.length > 0 && message.category.length < 100) {
 					this.openHistoryPanel(message.category);
 				}
+			} else if (command === 'openUsagePanel') {
+				this.openUsagePanel();
 			} else if (command === 'retry') {
 				void vscode.commands.executeCommand(REFRESH_COMMAND);
 			} else if (command === 'copyError' && typeof message.text === 'string') {
@@ -377,7 +420,12 @@ export class UsageViewProvider implements vscode.WebviewViewProvider {
 
 	public syncSettings(): void {
 		if (!this.view || !this.settingsOpen || this.renderedMode !== 'settings') { return; }
+		if (!this.view.visible) {
+			this.viewDirty = true;
+			return;
+		}
 		if (this.pendingSettingsMutations > 0) { return; }
+		this.viewDirty = false;
 		void this.view.webview.postMessage({
 			command: 'settingsSync',
 			settings: readPanelSettings()
@@ -416,6 +464,15 @@ export class UsageViewProvider implements vscode.WebviewViewProvider {
 			this.updateView();
 		}
 		this.refreshHistoryPanels();
+		this.refreshUsagePanel();
+	}
+
+	private setUsageRange(range: unknown): void {
+		if (isUsageRange(range) && range !== this.usageRange) {
+			this.usageRange = range;
+			void this.saveUsageRange(range);
+			this.refreshUsagePanel();
+		}
 	}
 
 	private clearCategoryHistory(category: string): void {
@@ -453,6 +510,7 @@ export class UsageViewProvider implements vscode.WebviewViewProvider {
 			if (this.historyPanels.get(category) === panel) {
 				this.historyPanels.delete(category);
 				this.historyPanelBodyCache.delete(category);
+				this.historyPanelInputCache.delete(category);
 			}
 		});
 
@@ -464,13 +522,38 @@ export class UsageViewProvider implements vscode.WebviewViewProvider {
 		try {
 			const config = vscode.workspace.getConfiguration(CONFIG_NAMESPACE);
 			const locale = resolveLocale(config.get<string>('dateFormatLocale', 'default'));
-			const timeFormat = getAbsoluteTimeFormat();
+			const timeFormat = getAbsoluteTimeFormat(config);
 			const historyLimitDisplay = normalizeHistoryLimitDisplay(config.get<string>('historyLimitDisplay', 'both'));
+			const resetTimeDisplay = normalizeResetTimeDisplay(config.get<string>('resetTimeDisplay', 'both'));
 			const group = this.lastStatsData?.groups[category];
+			const historyVersion = this.quotaHistory.getVersion();
+			const prevInput = this.historyPanelInputCache.get(category);
+			if (
+				prevInput &&
+				prevInput.history === this.quotaHistory &&
+				prevInput.historyVersion === historyVersion &&
+				prevInput.group === group &&
+				prevInput.locale === locale &&
+				prevInput.timeFormat === timeFormat &&
+				prevInput.historyLimitDisplay === historyLimitDisplay &&
+				prevInput.resetTimeDisplay === resetTimeDisplay
+			) {
+				return;
+			}
 			const body = buildHistoryPanelBody(category, group, this.quotaHistory, {
 				locale,
 				timeFormat,
-				historyLimitDisplay
+				historyLimitDisplay,
+				resetTimeDisplay
+			});
+			this.historyPanelInputCache.set(category, {
+				history: this.quotaHistory,
+				historyVersion,
+				group,
+				locale,
+				timeFormat,
+				historyLimitDisplay,
+				resetTimeDisplay
 			});
 			if (this.historyPanelBodyCache.get(category) === body) {
 				return;
@@ -481,6 +564,7 @@ export class UsageViewProvider implements vscode.WebviewViewProvider {
 			const message = getErrorMessage(error);
 			this.log?.('Failed to render history panel', error);
 			this.historyPanelBodyCache.delete(category);
+			this.historyPanelInputCache.delete(category);
 			panel.webview.html = buildFallbackErrorHtml(message);
 		}
 	}
@@ -491,8 +575,86 @@ export class UsageViewProvider implements vscode.WebviewViewProvider {
 		}
 	}
 
+	private openUsagePanel(): void {
+		if (this.usagePanel) {
+			this.renderUsagePanel(this.usagePanel);
+			this.usagePanel.reveal(this.usagePanel.viewColumn ?? vscode.ViewColumn.Active);
+			return;
+		}
+
+		const panel = vscode.window.createWebviewPanel(
+			'ag-usage.usage',
+			'Usage Overview — AG Usage',
+			vscode.ViewColumn.Active,
+			{ enableScripts: true, localResourceRoots: [] }
+		);
+
+		this.usagePanel = panel;
+		panel.webview.onDidReceiveMessage((rawMessage: unknown) => {
+			if (!rawMessage || typeof rawMessage !== 'object') { return; }
+			const message = rawMessage as Record<string, unknown>;
+			if (message.command === 'setUsageRange') {
+				this.setUsageRange(message.range);
+			}
+		});
+		panel.onDidDispose(() => {
+			if (this.usagePanel === panel) {
+				this.usagePanel = undefined;
+				this.usagePanelBodyCache = null;
+				this.usagePanelInputCache = null;
+			}
+		});
+
+		this.renderUsagePanel(panel);
+	}
+
+	private renderUsagePanel(panel: vscode.WebviewPanel): void {
+		try {
+			const config = vscode.workspace.getConfiguration(CONFIG_NAMESPACE);
+			const locale = resolveLocale(config.get<string>('dateFormatLocale', 'default'));
+			const usageMetric = readUsageMetric(config);
+			const ranges = this.modelUsage?.ranges ?? null;
+			const day = this.modelUsage ? new Date(this.modelUsage.scannedAt).toDateString() : '';
+			const prevInput = this.usagePanelInputCache;
+			if (
+				prevInput &&
+				prevInput.ranges === ranges &&
+				prevInput.day === day &&
+				prevInput.usageMetric === usageMetric &&
+				prevInput.usageRange === this.usageRange &&
+				prevInput.locale === locale
+			) {
+				return;
+			}
+			const body = buildUsagePanelBody(this.modelUsage, usageMetric, this.usageRange, locale);
+			this.usagePanelInputCache = { ranges, day, usageMetric, usageRange: this.usageRange, locale };
+			if (this.usagePanelBodyCache === body) {
+				return;
+			}
+			this.usagePanelBodyCache = body;
+			panel.webview.html = buildUsagePanelHtml(body);
+		} catch (error) {
+			const message = getErrorMessage(error);
+			this.log?.('Failed to render usage overview panel', error);
+			this.usagePanelBodyCache = null;
+			this.usagePanelInputCache = null;
+			panel.webview.html = buildFallbackErrorHtml(message);
+		}
+	}
+
+	public refreshUsagePanel(): void {
+		if (this.usagePanel) {
+			this.renderUsagePanel(this.usagePanel);
+		}
+	}
+
 	public updateView(): void {
 		if (!this.view) { return; }
+		if (!this.view.visible) {
+			this.viewDirty = true;
+			return;
+		}
+		this.viewDirty = false;
 		if (this.settingsOpen) {
 			if (this.renderedMode === 'settings') {
 				this.syncSettings();
@@ -514,12 +676,13 @@ export class UsageViewProvider implements vscode.WebviewViewProvider {
 		syncMonthStateToCurrent(this.globalResetsCalendar);
 		const config = vscode.workspace.getConfiguration(CONFIG_NAMESPACE);
 		const locale = resolveLocale(config.get<string>('dateFormatLocale', 'default'));
-		const timeFormat = getAbsoluteTimeFormat();
+		const timeFormat = getAbsoluteTimeFormat(config);
 		const refreshInterval = config.get<number>('refreshInterval', DEFAULT_REFRESH_INTERVAL);
 		const liveSync = config.get<boolean>('liveSync', DEFAULT_LIVE_SYNC);
 		const panelSections = normalizePanelSectionLayout(config.get<unknown>('panelSections'));
 		const historyLimitDisplay = normalizeHistoryLimitDisplay(config.get<string>('historyLimitDisplay', 'both'));
-		const ctx = this.getPanelBuildContext(locale, timeFormat, historyLimitDisplay);
+		const resetTimeDisplay = normalizeResetTimeDisplay(config.get<string>('resetTimeDisplay', 'both'));
+		const ctx = this.getPanelBuildContext(locale, timeFormat, historyLimitDisplay, resetTimeDisplay, readUsageMetric(config));
 
 		try {
 			this.view.webview.html = buildPanelHtml({
@@ -620,12 +783,15 @@ export class UsageViewProvider implements vscode.WebviewViewProvider {
 	private getPanelBuildContext(
 		locale: string | undefined,
 		timeFormat: AbsoluteTimeFormat,
-		historyLimitDisplay: HistoryLimitDisplayMode
+		historyLimitDisplay: HistoryLimitDisplayMode,
+		resetTimeDisplay: ResetTimeDisplayMode,
+		usageMetric: UsageMetric
 	): PanelBuildContext {
 		return {
 			statsData: this.lastStatsData,
 			history: this.quotaHistory!,
 			historyLimitDisplay,
+			resetTimeDisplay,
 			heatmapMonth: this.heatmapCalendar.month,
 			heatmapYear: this.heatmapCalendar.year,
 			globalResetsMonth: this.globalResetsCalendar.month,
@@ -633,6 +799,7 @@ export class UsageViewProvider implements vscode.WebviewViewProvider {
 			locale,
 			timeFormat,
 			publicServiceStatus: this.publicServiceStatus,
+			usageMetric,
 			modelUsage: this.modelUsage,
 			globalResets: this.globalResets
 		};
@@ -651,8 +818,14 @@ export class UsageViewProvider implements vscode.WebviewViewProvider {
 		}
 		this.historyPanels.clear();
 		this.historyPanelBodyCache.clear();
+		this.historyPanelInputCache.clear();
+		this.usagePanel?.dispose();
+		this.usagePanel = undefined;
+		this.usagePanelBodyCache = null;
+		this.usagePanelInputCache = null;
 		this.view = undefined;
 		this.renderedMode = null;
+		this.viewDirty = false;
 		this.notifiedVisible = false;
 	}
 }

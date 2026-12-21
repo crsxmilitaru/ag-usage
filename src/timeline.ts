@@ -1,5 +1,5 @@
 import { CATEGORY_NAMES, CATEGORY_ORDER, MS_PER_HOUR } from './constants';
-import { formatQuotaPercent } from './formatter';
+import { formatQuotaPercent, getDateTimeFormatter } from './formatter';
 import { UsageStatistics } from './types';
 import { isNotStartedQuota } from './utils';
 
@@ -155,7 +155,7 @@ function getCategoryStyleMeta(category: string): { colorVar: string; categoryCla
 }
 
 export function formatShortWeekday(date: Date, locale?: string): string {
-	return new Intl.DateTimeFormat(locale, { weekday: 'short' }).format(date).replace('.', '');
+	return getDateTimeFormatter(locale, 'weekday-short', { weekday: 'short' }).format(date).replace('.', '');
 }
 
 export function collectWeeklyResetEvents(statsData: UsageStatistics | null, now: number = Date.now()): ResetCalendarEvent[] {

@@ -11,10 +11,12 @@ export const OPEN_MODELS_SETTINGS_COMMAND = 'ag-usage.openModelsSettings';
 export const EXPORT_HISTORY_COMMAND = 'ag-usage.exportHistory';
 export const OPEN_PANEL_SETTINGS_COMMAND = 'ag-usage.openPanelSettings';
 export const CLOSE_PANEL_SETTINGS_COMMAND = 'ag-usage.closePanelSettings';
+export const OPEN_SUPPORT_DIALOG_COMMAND = 'ag-usage.openSupportDialog';
 export const PANEL_SETTINGS_OPEN_CONTEXT = 'ag-usage.panelSettingsOpen';
 
 export const GLOBAL_STATE_KEYS = {
 	SUPPORT_BANNER: 'supportBanner',
+	USAGE_RANGE: 'totalUsageRange',
 	GLOBAL_RESETS_CACHE: 'globalResetsCache'
 } as const;
 
@@ -63,8 +65,8 @@ export const MIN_PORT = 1;
 export const MAX_PORT = 65535;
 export const MAX_PORT_VALIDATION_ATTEMPTS = 2;
 export const HEATMAP_MAX_DAYS = 180;
-export const MODEL_USAGE_COLLAPSED_ROWS = 3;
 export const LOW_QUOTA_REARM_MARGIN_PERCENT = 10;
+export const MAX_WEEKLY_RESET_SOON_HOURS = 72;
 export const SUPPORT_BANNER_MIN_PANEL_OPENS = 3;
 
 export const STATUSGATOR_SERVICE_URL = 'https://statusgator.com/services/google-antigravity';
@@ -166,14 +168,14 @@ export const BUCKET_OPACITY = {
 	weeklyBorder: 0.4
 } as const;
 
-export const PANEL_SECTION_IDS = ['plan', 'health', 'quotas', 'resets', 'models', 'activity', 'globalResets'] as const;
+export const PANEL_SECTION_IDS = ['plan', 'health', 'quotas', 'resets', 'usage', 'activity', 'globalResets'] as const;
 export type PanelSectionId = typeof PANEL_SECTION_IDS[number];
 export const PANEL_SECTION_LABELS: Record<PanelSectionId, string> = {
 	plan: 'Plan and credits',
 	health: 'Service health',
 	quotas: 'Quota cards',
 	resets: 'Reset timeline',
-	models: 'Most used models',
+	usage: 'Usage overview',
 	activity: 'Usage activity',
 	globalResets: 'Global resets'
 };

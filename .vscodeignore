@@ -8,6 +8,7 @@
 node_modules/**
 out/*.js
 !out/extension.js
+!out/modelUsageWorker.js
 out/test/**
 src/**
 test/**

@@ -170,6 +170,7 @@ function isMatchingProcess(processInfo: ProcessInfo): boolean {
 function rankMatchingProcesses(matchingProcesses: ProcessInfo[], context: HostProcessContext): ProcessInfo[] {
 	const scoreProcess = (processInfo: ProcessInfo): number => {
 		const cmd = processInfo.cmd.toLowerCase();
+		const isHub = isHubProcessCommand(cmd);
 		let score = 0;
 		if (processInfo.parentPid !== undefined) {
 			if (processInfo.parentPid === context.currentPid) {
@@ -180,7 +181,7 @@ function rankMatchingProcesses(matchingProcesses: ProcessInfo[], context: HostPr
 				score += 10;
 			}
 		}
-		if (!context.isAntigravityIde && isHubProcessCommand(cmd)) { score += 10; }
+		if (!context.isAntigravityIde && isHub) { score += 10; }
 		if (context.isAntigravityIde && (
 			IDE_APP_DATA_DIR_REGEX.test(cmd) ||
 			cmd.includes('\\antigravity\\resources\\bin\\language_server') ||
@@ -190,14 +191,17 @@ function rankMatchingProcesses(matchingProcesses: ProcessInfo[], context: HostPr
 		}
 		if (cmd.includes('--standalone')) { score += 4; }
 		if (OVERRIDE_IDE_NAME_REGEX.test(cmd)) { score += 4; }
-		if (isHubProcessCommand(cmd) && HUB_APP_DATA_DIR_REGEX.test(cmd)) { score += 5; }
+		if (isHub && HUB_APP_DATA_DIR_REGEX.test(cmd)) { score += 5; }
 		return score;
 	};
 
-	return [...matchingProcesses].sort((a, b) => {
-		const scoreDiff = scoreProcess(b) - scoreProcess(a);
-		return scoreDiff !== 0 ? scoreDiff : b.pid - a.pid;
-	});
+	return matchingProcesses
+		.map(processInfo => ({ processInfo, score: scoreProcess(processInfo) }))
+		.sort((a, b) => {
+			const scoreDiff = b.score - a.score;
+			return scoreDiff !== 0 ? scoreDiff : b.processInfo.pid - a.processInfo.pid;
+		})
+		.map(entry => entry.processInfo);
 }
 
 async function findListeningPorts(pid: ProcessId, maxAttempts: number = PORT_DISCOVERY_ATTEMPTS): Promise<number[]> {
@@ -346,6 +350,28 @@ async function resolveProcessConnection(processInfo: ProcessInfo, log: Discovery
 		throw new Error('Process has neither a CSRF token nor a hub port in its command line');
 	}
 
+	let prefetchedHubCsrfToken: string | undefined;
+	if (hubPort !== undefined) {
+		if (csrfToken) {
+			try {
+				const protocol = await checkQuotaSummaryPort(hubPort, csrfToken);
+				log(`Validated port: ${hubPort} (${protocol})`);
+				return { port: hubPort, csrfToken, protocol };
+			} catch (error) {
+				log(`Direct hub port ${hubPort} check failed for PID ${processInfo.pid}, scanning listening ports: ${getErrorMessage(error)}`);
+			}
+		} else {
+			prefetchedHubCsrfToken = await fetchHubCsrfToken(hubPort, log);
+			try {
+				const protocol = await checkQuotaSummaryPort(hubPort, prefetchedHubCsrfToken);
+				log(`Validated hub port: ${hubPort} (${protocol})`);
+				return { port: hubPort, csrfToken: prefetchedHubCsrfToken, protocol };
+			} catch (error) {
+				log(`Direct hub port ${hubPort} check failed for PID ${processInfo.pid}, scanning listening ports: ${getErrorMessage(error)}`);
+			}
+		}
+	}
+
 	let listeningPorts: number[] = [];
 	try {
 		listeningPorts = await findListeningPorts(processInfo.pid, hubPort !== undefined ? 1 : PORT_DISCOVERY_ATTEMPTS);
@@ -384,7 +410,7 @@ async function resolveProcessConnection(processInfo: ProcessInfo, log: Discovery
 		throw new Error('No hub port available for CSRF token fallback');
 	}
 
-	const hubCsrfToken = await fetchHubCsrfToken(hubPort, log);
+	const hubCsrfToken = prefetchedHubCsrfToken ?? await fetchHubCsrfToken(hubPort, log);
 	const validated = await findValidPort(ports, hubCsrfToken);
 	log(`Validated hub port: ${validated.port} (${validated.protocol})`);
 	return { port: validated.port, csrfToken: hubCsrfToken, protocol: validated.protocol };

@@ -34,17 +34,45 @@ export interface UsageStatistics {
 	credits?: CreditInfo;
 }
 
-export interface ModelUsageEntry {
+export type UsageMetric = 'tokens' | 'generations';
+
+export interface TokenUsage {
+	input: number;
+	output: number;
+	cached: number;
+	thinking: number;
+}
+
+export interface UsageCount {
+	count: number;
+	tokens?: TokenUsage;
+}
+
+export interface ModelUsageEntry extends UsageCount {
 	label: string;
 	model: string;
 	thinkingLevel: string;
-	count: number;
+}
+
+export type UsageRange = 'today' | '7d' | '30d' | 'all';
+
+export interface UsageDay {
+	day: number;
+	tokens: number;
+	generations: number;
+}
+
+export interface UsagePeriod {
+	totalTokens: number;
+	entries: ModelUsageEntry[];
+	projects?: Array<UsageCount & { name: string; path?: string }>;
+	days?: UsageDay[];
+	totalGenerations: number;
+	conversationCount: number;
 }
 
 export interface ModelUsageSummary {
-	entries: ModelUsageEntry[];
-	totalGenerations: number;
-	conversationCount: number;
+	ranges: Record<UsageRange, UsagePeriod>;
 	scannedAt: number;
 }
 

@@ -11,24 +11,62 @@ export function formatLocalDate(d: Date): string {
 	return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 }
 
+const MAX_FORMATTER_CACHE_SIZE = 32;
+const resolvedLocaleCache = new Map<string, string | undefined>();
+const dateTimeFormatCache = new Map<string, Intl.DateTimeFormat>();
+
+export interface RemainingTimeFormatOptions {
+	displayMode: ResetTimeDisplayMode;
+	timeFormat: AbsoluteTimeFormat;
+	locale?: string;
+}
+
+function setBoundedCache<T>(cache: Map<string, T>, key: string, value: T): T {
+	if (cache.size >= MAX_FORMATTER_CACHE_SIZE) {
+		const oldestKey = cache.keys().next().value;
+		if (oldestKey !== undefined) {
+			cache.delete(oldestKey);
+		}
+	}
+	cache.set(key, value);
+	return value;
+}
+
+export function getDateTimeFormatter(
+	locale: string | undefined,
+	key: string,
+	options: Intl.DateTimeFormatOptions
+): Intl.DateTimeFormat {
+	const cacheKey = `${locale ?? ''}|${key}`;
+	const cached = dateTimeFormatCache.get(cacheKey);
+	if (cached) {
+		return cached;
+	}
+	return setBoundedCache(dateTimeFormatCache, cacheKey, new Intl.DateTimeFormat(locale, options));
+}
+
 export function resolveLocale(localeSetting: string): string | undefined {
 	if (localeSetting === 'default') { return undefined; }
+	if (resolvedLocaleCache.has(localeSetting)) {
+		return resolvedLocaleCache.get(localeSetting);
+	}
 	try {
 		new Intl.DateTimeFormat(localeSetting);
-		return localeSetting;
+		return setBoundedCache(resolvedLocaleCache, localeSetting, localeSetting);
 	} catch {
-		return undefined;
+		return setBoundedCache(resolvedLocaleCache, localeSetting, undefined);
 	}
 }
 
-export function getAbsoluteTimeFormat(): AbsoluteTimeFormat {
-	const format = vscode.workspace.getConfiguration(CONFIG_NAMESPACE).get<string>('absoluteTimeFormat', '24h');
+export function getAbsoluteTimeFormat(config: vscode.WorkspaceConfiguration = vscode.workspace.getConfiguration(CONFIG_NAMESPACE)): AbsoluteTimeFormat {
+	const format = config.get<string>('absoluteTimeFormat', '24h');
 	return format === '12h' ? '12h' : '24h';
 }
 
 function formatAbsoluteTime(targetTime: number, format: AbsoluteTimeFormat, diffMs: number, locale?: string): string {
 	const date = new Date(targetTime);
 	const includeDate = diffMs >= MS_PER_DAY;
+	const key = `${includeDate ? 'mdhm' : 'hm'}:${format}`;
 
 	const options: Intl.DateTimeFormatOptions = {
 		hour: '2-digit',
@@ -41,19 +79,17 @@ function formatAbsoluteTime(targetTime: number, format: AbsoluteTimeFormat, diff
 		options.day = '2-digit';
 	}
 
-	return new Intl.DateTimeFormat(locale, options).format(date);
+	return getDateTimeFormatter(locale, key, options).format(date);
 }
 
 export function formatFullTimestamp(ts: number, locale?: string, timeFormat: AbsoluteTimeFormat = getAbsoluteTimeFormat()): string {
-	const date = new Date(ts);
-	const options: Intl.DateTimeFormatOptions = {
+	return getDateTimeFormatter(locale, `mdhm:${timeFormat}`, {
 		month: '2-digit',
 		day: '2-digit',
 		hour: '2-digit',
 		minute: '2-digit',
 		hour12: timeFormat === '12h'
-	};
-	return new Intl.DateTimeFormat(locale, options).format(date);
+	}).format(new Date(ts));
 }
 
 export function formatRelativeTime(diffMs: number): string {
@@ -69,7 +105,8 @@ export function formatRelativeTime(diffMs: number): string {
 
 export function formatRemainingTimeSeparate(
 	targetTime: number,
-	now: number = Date.now()
+	now: number = Date.now(),
+	formatOptions?: RemainingTimeFormatOptions
 ): { relativeText: string; absoluteText: string | null; diffMs: number; isAbsolute: boolean } {
 	const diffMs = targetTime - now;
 
@@ -77,10 +114,19 @@ export function formatRemainingTimeSeparate(
 		return { relativeText: 'Soon', absoluteText: null, diffMs: 0, isAbsolute: false };
 	}
 
-	const config = vscode.workspace.getConfiguration(CONFIG_NAMESPACE);
-	const displayMode = config.get<ResetTimeDisplayMode>('resetTimeDisplay', 'both');
-	const timeFormat = getAbsoluteTimeFormat();
-	const locale = resolveLocale(config.get<string>('dateFormatLocale', 'default'));
+	let displayMode: ResetTimeDisplayMode;
+	let timeFormat: AbsoluteTimeFormat;
+	let locale: string | undefined;
+	if (formatOptions) {
+		displayMode = formatOptions.displayMode;
+		timeFormat = formatOptions.timeFormat;
+		locale = formatOptions.locale;
+	} else {
+		const config = vscode.workspace.getConfiguration(CONFIG_NAMESPACE);
+		displayMode = config.get<ResetTimeDisplayMode>('resetTimeDisplay', 'both');
+		timeFormat = getAbsoluteTimeFormat(config);
+		locale = resolveLocale(config.get<string>('dateFormatLocale', 'default'));
+	}
 
 	const relativeText = formatRelativeTime(diffMs);
 
@@ -144,10 +190,10 @@ function formatWeeklyQuota(weekly: QuotaBucket, showWeeklyReset: boolean, now: n
 
 export function formatStatusBarText(
 	groups: Record<string, QuotaGroup>,
-	categories: string[]
+	categories: string[],
+	config: vscode.WorkspaceConfiguration = vscode.workspace.getConfiguration(CONFIG_NAMESPACE)
 ): string {
 	const now = Date.now();
-	const config = vscode.workspace.getConfiguration(CONFIG_NAMESPACE);
 	const rawDisplay = config.get<StatusBarDisplayItem[] | StatusBarDisplayMode>('statusBarDisplay', [...DEFAULT_STATUS_BAR_DISPLAY]);
 	const displayItems = normalizeStatusBarItems(rawDisplay);
 	const limitDisplay = config.get<StatusBarLimitDisplayMode>('statusBarLimitDisplay', 'both');

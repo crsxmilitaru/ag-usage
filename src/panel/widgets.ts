@@ -1,6 +1,4 @@
 import {
-	CATEGORY_NAMES,
-	MODEL_USAGE_COLLAPSED_ROWS,
 	MS_PER_DAY,
 	STATUSGATOR_SERVICE_URL
 } from '../constants';
@@ -9,8 +7,8 @@ import {
 	buildResetTimelineModel,
 	formatShortWeekday
 } from '../timeline';
-import { AbsoluteTimeFormat, DailyUsageEntry, GlobalResetAnnouncement, ModelUsageEntry, ModelUsageSummary, PublicServiceStatus, UsageStatistics } from '../types';
-import { determineCategory, escapeHtml } from '../utils';
+import { AbsoluteTimeFormat, DailyUsageEntry, GlobalResetAnnouncement, PublicServiceStatus, UsageStatistics } from '../types';
+import { escapeHtml } from '../utils';
 import { ARROW_RIGHT_SVG, buildTooltipAttrs } from './screens';
 
 function getPublicHealthColor(status: 0 | 1 | 2): string {
@@ -41,8 +39,12 @@ export function buildPublicHealthChart(
 	const padBottom = 10;
 	const chartWidth = width - padLeft - padRight;
 	const chartHeight = height - padTop - padBottom;
-	const maxUpValue = Math.max(1, ...points.filter(point => point.status === 0).map(point => point.value));
-	const rawMax = Math.max(1, ...points.map(point => point.value));
+	let maxUpValue = 1;
+	let rawMax = 1;
+	for (const point of points) {
+		if (point.value > rawMax) { rawMax = point.value; }
+		if (point.status === 0 && point.value > maxUpValue) { maxUpValue = point.value; }
+	}
 	const chartMax = Math.ceil(Math.max(maxUpValue * 4, rawMax * 1.1));
 	const barGap = 1;
 	const barWidth = Math.max(1, (chartWidth / points.length) - barGap);
@@ -358,45 +360,4 @@ export function buildGlobalResetsSection(
 	const navHtml = buildMonthCalendarNav(monthTitle, 'prevGlobalResetMonth', 'nextGlobalResetMonth');
 
 	return `<div class="heatmap-section"><div class="heatmap-header"><span class="heatmap-title">Global Resets</span>${navHtml}</div><div class="heatmap-body"><div class="heatmap-grid"><div class="heatmap-labels">${labelsHtml}</div><div class="heatmap-weeks">${weeksHtml}</div></div><div class="heatmap-legend"><span>Reset</span><div class="heatmap-cell global-reset" ${buildTooltipAttrs({ title: 'Global Reset', content: 'Announced global quota reset (click date to open post)', color: 'var(--models-gemini)' })} tabindex="0"></div><div class="heatmap-cell global-limit-change" ${buildTooltipAttrs({ title: 'Limit Change', content: 'Quota or cache limit change announcement', color: 'var(--warning)' })} tabindex="0"></div><div class="heatmap-cell level-0" ${buildTooltipAttrs({ title: 'No Event', content: 'No global reset announced' })} tabindex="0"></div><span>None</span></div></div></div>`;
-}
-
-function getModelUsageBarFillClass(entry: ModelUsageEntry): string {
-	const category = determineCategory(entry.model);
-	if (category === CATEGORY_NAMES.GEMINI) {
-		return 'model-usage-bar-fill--gemini';
-	}
-	return 'model-usage-bar-fill--other';
-}
-
-function buildModelUsageRowHtml(entry: ModelUsageEntry, totalGenerations: number): string {
-	const share = totalGenerations > 0 ? Math.round((entry.count / totalGenerations) * 100) : 0;
-	const fillClass = getModelUsageBarFillClass(entry);
-	return `<div class="model-usage-row" title="${escapeHtml(`${entry.label}: ${entry.count} generations`)}"><div class="model-usage-row-top"><div class="model-usage-info"><span class="model-usage-name">${escapeHtml(entry.model)}</span>${entry.thinkingLevel ? `<span class="model-usage-level">${escapeHtml(entry.thinkingLevel)}</span>` : ''}</div><span class="model-usage-count">${entry.count.toLocaleString()}<span class="model-usage-share">${share}%</span></span></div><div class="model-usage-bar"><div class="model-usage-bar-fill ${fillClass}" style="width:${share}%"></div></div></div>`;
-}
-
-export function buildModelUsageSection(modelUsage: ModelUsageSummary | null): string {
-	const entries = modelUsage?.entries ?? [];
-	if (entries.length === 0) { return ''; }
-
-	const totalGenerations = modelUsage?.totalGenerations ?? 0;
-	const visibleEntries = entries.slice(0, MODEL_USAGE_COLLAPSED_ROWS);
-	const extraEntries = entries.slice(MODEL_USAGE_COLLAPSED_ROWS);
-
-	const visibleRowsHtml = visibleEntries
-		.map(entry => buildModelUsageRowHtml(entry, totalGenerations))
-		.join('');
-
-	let extraRowsHtml = '';
-	if (extraEntries.length > 0) {
-		extraRowsHtml = `<details class="model-usage-more"><summary class="model-usage-toggle"><span class="model-usage-show-more">Show all ${entries.length} models</span><span class="model-usage-show-less">Show less</span><svg class="model-usage-toggle-more-icon" width="14" height="14" viewBox="0 0 16 16" aria-hidden="true"><path fill="currentColor" d="M8 11.5L2.5 6l.7-.7L8 10.1l4.8-4.8.7.7L8 11.5z"/></svg><svg class="model-usage-toggle-less-icon" width="14" height="14" viewBox="0 0 16 16" aria-hidden="true"><path fill="currentColor" d="M8 4.5l5.5 5.5-.7.7L8 5.9l-4.8 4.8-.7-.7L8 4.5z"/></svg></summary><div class="model-usage-extra-rows">${extraEntries.map(entry => buildModelUsageRowHtml(entry, totalGenerations)).join('')}</div></details>`;
-	}
-
-	const conversationCount = modelUsage?.conversationCount ?? 0;
-	const metaText = totalGenerations > 0
-		? (conversationCount > 0
-			? `${totalGenerations.toLocaleString()} ${totalGenerations === 1 ? 'generation' : 'generations'} · ${conversationCount.toLocaleString()} ${conversationCount === 1 ? 'chat' : 'chats'}`
-			: `${totalGenerations.toLocaleString()} ${totalGenerations === 1 ? 'generation' : 'generations'}`)
-		: '';
-
-	return `<div class="model-usage-section"><div class="model-usage-header"><span class="model-usage-title">Most Used Models</span>${metaText ? `<div class="model-usage-meta"><span>${escapeHtml(metaText)}</span></div>` : ''}</div>${visibleRowsHtml}${extraRowsHtml}</div>`;
 }

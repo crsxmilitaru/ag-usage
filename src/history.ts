@@ -72,9 +72,14 @@ export class QuotaHistory {
 	private entries: QuotaHistoryEntry[] = [];
 	private previousQuotas: Record<string, number> = {};
 	private dailyUsage: DailyUsageEntry[] = [];
+	private version = 0;
 
 	constructor(initialEntries: QuotaHistoryEntry[] = [], initialDailyUsage: DailyUsageEntry[] = []) {
 		this.replaceData(initialEntries, initialDailyUsage);
+	}
+
+	getVersion(): number {
+		return this.version;
 	}
 
 	replaceData(entries: QuotaHistoryEntry[], dailyUsage: DailyUsageEntry[]): void {
@@ -82,8 +87,11 @@ export class QuotaHistory {
 		this.dailyUsage = Array.isArray(dailyUsage) ? dailyUsage.map(entry => ({ ...entry })) : [];
 		this.previousQuotas = {};
 
-		this.prune();
-		this.pruneDailyUsage();
+		const config = vscode.workspace.getConfiguration(CONFIG_NAMESPACE);
+		const enableHistoryTracking = config.get<boolean>('enableHistoryTracking', true);
+		this.prune(config, enableHistoryTracking);
+		this.pruneDailyUsage(enableHistoryTracking);
+		this.version++;
 
 		const entriesByKey: Record<string, QuotaHistoryEntry> = {};
 		for (const entry of this.entries) {
@@ -115,27 +123,40 @@ export class QuotaHistory {
 	}
 
 	clear(): void {
+		if (this.entries.length === 0 && this.dailyUsage.length === 0 && Object.keys(this.previousQuotas).length === 0) {
+			return;
+		}
 		this.entries = [];
 		this.previousQuotas = {};
 		this.dailyUsage = [];
+		this.version++;
 	}
 
 	clearCategory(category: string): void {
+		const prevEntries = this.entries.length;
+		const prevDaily = this.dailyUsage.length;
 		this.entries = this.entries.filter(e => e.category !== category);
 		this.dailyUsage = this.dailyUsage.filter(e => e.category !== category);
 		delete this.previousQuotas[getTrackingKey(category)];
 		delete this.previousQuotas[getTrackingKey(category, '5h')];
 		delete this.previousQuotas[getTrackingKey(category, 'weekly')];
+		if (this.entries.length !== prevEntries || this.dailyUsage.length !== prevDaily) {
+			this.version++;
+		}
 	}
 
-	public prune(): void {
-		const config = vscode.workspace.getConfiguration(CONFIG_NAMESPACE);
+	public prune(
+		config: vscode.WorkspaceConfiguration = vscode.workspace.getConfiguration(CONFIG_NAMESPACE),
+		enableHistoryTracking: boolean = config.get<boolean>('enableHistoryTracking', true)
+	): void {
 		const maxHistoryItems = normalizeMaxHistoryItems(config.get<number>('maxHistoryItems'));
-		const enableHistoryTracking = config.get<boolean>('enableHistoryTracking', true);
 
 		if (!enableHistoryTracking) {
-			this.entries = [];
-			this.previousQuotas = {};
+			if (this.entries.length > 0 || Object.keys(this.previousQuotas).length > 0) {
+				this.entries = [];
+				this.previousQuotas = {};
+				this.version++;
+			}
 			return;
 		}
 
@@ -145,12 +166,17 @@ export class QuotaHistory {
 		for (let i = this.entries.length - 1; i >= 0; i--) {
 			const entry = this.entries[i];
 			const key = getTrackingKey(entry.category, entry.window);
-			counts[key] = (counts[key] || 0) + 1;
-			if (counts[key] <= maxHistoryItems) {
-				filteredEntries.unshift(entry);
+			const nextCount = (counts[key] || 0) + 1;
+			counts[key] = nextCount;
+			if (nextCount <= maxHistoryItems) {
+				filteredEntries.push(entry);
 			}
 		}
 
+		filteredEntries.reverse();
+		if (filteredEntries.length !== this.entries.length) {
+			this.version++;
+		}
 		this.entries = filteredEntries;
 	}
 
@@ -265,10 +291,14 @@ export class QuotaHistory {
 
 		const prevEntryCount = this.entries.length;
 		const prevDailyCount = this.dailyUsage.length;
-		this.prune();
-		this.pruneDailyUsage();
+		this.prune(config, enableHistoryTracking);
+		this.pruneDailyUsage(enableHistoryTracking);
 
-		return changed || this.entries.length !== prevEntryCount || this.dailyUsage.length !== prevDailyCount;
+		const didChange = changed || this.entries.length !== prevEntryCount || this.dailyUsage.length !== prevDailyCount;
+		if (didChange) {
+			this.version++;
+		}
+		return didChange;
 	}
 
 	private recordDailyConsumption(category: string, consumed: number, today: string): void {
@@ -280,9 +310,10 @@ export class QuotaHistory {
 		}
 	}
 
-	private pruneDailyUsage(): void {
-		const config = vscode.workspace.getConfiguration(CONFIG_NAMESPACE);
-		if (!config.get<boolean>('enableHistoryTracking', true)) {
+	private pruneDailyUsage(
+		enableHistoryTracking: boolean = vscode.workspace.getConfiguration(CONFIG_NAMESPACE).get<boolean>('enableHistoryTracking', true)
+	): void {
+		if (!enableHistoryTracking) {
 			this.dailyUsage = [];
 			return;
 		}

@@ -1,0 +1,74 @@
+<svg width="368" height="252" viewBox="0 0 368 252" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="AG Usage Overview Preview">
+  <style>
+    .hdr-title { font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; font-size: 11px; font-weight: 700; fill: #a1a1aa; letter-spacing: 0.8px; }
+    .hdr-meta { font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; font-size: 11px; font-weight: 500; fill: #71717a; }
+    .metric-val { font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; font-size: 16px; font-weight: 700; fill: #ffffff; text-anchor: middle; }
+    .metric-lbl { font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; font-size: 10px; font-weight: 500; fill: #71717a; text-anchor: middle; }
+    .chart-meta { font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; font-size: 10px; font-weight: 500; fill: #71717a; }
+    .axis-label { font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; font-size: 10px; font-weight: 500; fill: #71717a; }
+  </style>
+
+  <!-- Outer Container (Matching Panel, Calendar, and Activity Style) -->
+  <rect x="0" y="0" width="368" height="252" rx="12" fill="#18181b" stroke="#27272a" stroke-width="1.5"/>
+
+  <!-- Usage Overview Card -->
+  <g transform="translate(14, 14)">
+    <rect x="0" y="0" width="340" height="224" rx="10" fill="#1e1e22" stroke="#2b2b30" stroke-width="1"/>
+
+    <!-- Header -->
+    <text x="18" y="26" class="hdr-title">USAGE OVERVIEW</text>
+    <text x="322" y="26" text-anchor="end" class="hdr-meta">Last 30 days</text>
+
+    <!-- Totals Sub-card -->
+    <rect x="14" y="38" width="312" height="62" rx="6" fill="#141416" stroke="#27272a" stroke-width="1"/>
+    <text x="66" y="66" class="metric-val">718.1M</text>
+    <text x="66" y="85" class="metric-lbl">Tokens</text>
+
+    <text x="170" y="66" class="metric-val">5,411</text>
+    <text x="170" y="85" class="metric-lbl">Generations</text>
+
+    <text x="274" y="66" class="metric-val">193</text>
+    <text x="274" y="85" class="metric-lbl">Chats</text>
+
+    <!-- Daily Chart Sub-card -->
+    <rect x="14" y="110" width="312" height="100" rx="6" fill="#141416" stroke="#27272a" stroke-width="1"/>
+    <text x="26" y="128" class="chart-meta">By day</text>
+    <text x="314" y="128" text-anchor="end" class="chart-meta">Tokens</text>
+
+    <!-- 30 Daily Bars (Nov 20 - Dec 19) -->
+    <rect x="26.0" y="161" width="7" height="25" rx="1.5" fill="#1d8aad"/>
+    <rect x="35.7" y="155" width="7" height="31" rx="1.5" fill="#1d8aad"/>
+    <rect x="45.4" y="177" width="7" height="9" rx="1.5" fill="#1d8aad"/>
+    <rect x="55.1" y="183" width="7" height="3" rx="1" fill="#1d8aad"/>
+    <rect x="64.8" y="183" width="7" height="3" rx="1" fill="#1d8aad"/>
+    <rect x="74.4" y="183" width="7" height="3" rx="1" fill="#1d8aad"/>
+    <rect x="84.1" y="183" width="7" height="3" rx="1" fill="#1d8aad"/>
+    <rect x="93.8" y="183" width="7" height="3" rx="1" fill="#1d8aad"/>
+    <rect x="103.5" y="183" width="7" height="3" rx="1" fill="#1d8aad"/>
+    <rect x="113.2" y="184" width="7" height="2" rx="1" fill="#2c2c31"/>
+    <rect x="122.9" y="183" width="7" height="3" rx="1" fill="#1d8aad"/>
+    <rect x="132.6" y="169" width="7" height="17" rx="1.5" fill="#1d8aad"/>
+    <rect x="142.3" y="181" width="7" height="5" rx="1.5" fill="#1d8aad"/>
+    <rect x="152.0" y="175" width="7" height="11" rx="1.5" fill="#1d8aad"/>
+    <rect x="161.7" y="165" width="7" height="21" rx="1.5" fill="#1d8aad"/>
+    <rect x="171.3" y="183" width="7" height="3" rx="1" fill="#1d8aad"/>
+    <rect x="181.0" y="183" width="7" height="3" rx="1" fill="#1d8aad"/>
+    <rect x="190.7" y="184" width="7" height="2" rx="1" fill="#2c2c31"/>
+    <rect x="200.4" y="184" width="7" height="2" rx="1" fill="#2c2c31"/>
+    <rect x="210.1" y="181" width="7" height="5" rx="1.5" fill="#1d8aad"/>
+    <rect x="219.8" y="184" width="7" height="2" rx="1" fill="#2c2c31"/>
+    <rect x="229.5" y="180" width="7" height="6" rx="1.5" fill="#1d8aad"/>
+    <rect x="239.2" y="142" width="7" height="44" rx="1.5" fill="#1d8aad"/>
+    <rect x="248.9" y="183" width="7" height="3" rx="1" fill="#1d8aad"/>
+    <rect x="258.6" y="183" width="7" height="3" rx="1" fill="#1d8aad"/>
+    <rect x="268.2" y="183" width="7" height="3" rx="1" fill="#1d8aad"/>
+    <rect x="277.9" y="184" width="7" height="2" rx="1" fill="#2c2c31"/>
+    <rect x="287.6" y="184" width="7" height="2" rx="1" fill="#2c2c31"/>
+    <rect x="297.3" y="182" width="7" height="4" rx="1" fill="#1d8aad"/>
+    <rect x="307.0" y="175" width="7" height="11" rx="1.5" fill="#1d8aad"/>
+
+    <!-- Axis Labels -->
+    <text x="26" y="201" class="axis-label">Nov 20</text>
+    <text x="314" y="201" text-anchor="end" class="axis-label">Dec 19</text>
+  </g>
+</svg>

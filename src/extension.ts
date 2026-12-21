@@ -13,6 +13,7 @@ import {
 	EXTENSION_TITLE,
 	FAILED_REFRESH_DELAY_MS,
 	FOCUS_REFRESH_COOLDOWN_MS,
+	GITHUB_REPO_URL,
 	GLOBAL_RESETS_REFRESH_INTERVAL_MS,
 	GLOBAL_STATE_KEYS,
 	GOOGLE_ANTIGRAVITY_EXTENSION_ID,
@@ -24,6 +25,8 @@ import {
 	OPEN_MODELS_SETTINGS_COMMAND,
 	OPEN_PANEL_COMMAND,
 	OPEN_PANEL_SETTINGS_COMMAND,
+	OPEN_SUPPORT_DIALOG_COMMAND,
+	OPENVSX_REVIEW_URL,
 	PANEL_SETTINGS_OPEN_CONTEXT,
 	PUBLIC_STATUS_REFRESH_INTERVAL_MS,
 	REFRESH_COMMAND,
@@ -32,7 +35,8 @@ import {
 	RESET_TIMER_RETRY_DELAY_MS,
 	SETTINGS_COMMAND,
 	STATUS_BAR_PRIORITY,
-	USE_MOCK_DATA
+	USE_MOCK_DATA,
+	VSCODE_MARKETPLACE_REVIEW_URL
 } from './constants';
 import { isAntigravityIde } from './environment';
 import { createErrorTooltip, formatQuotaPercent, getConnectionErrorDetail } from './formatter';
@@ -43,7 +47,7 @@ import {
 } from './globalResets';
 import { QuotaHistory } from './history';
 import { HistorySaveMode, HistoryStorage } from './historyStorage';
-import { fetchModelUsage } from './modelusage';
+import { ModelUsageScanner } from './modelusage';
 import { NotificationManager } from './notifications';
 import { UsageViewProvider } from './panel';
 import { renderStats } from './renderer';
@@ -56,9 +60,10 @@ import {
 	PublicServiceStatus,
 	QuotaGroup,
 	ServiceStatus,
+	UsagePeriod,
 	UsageStatistics
 } from './types';
-import { getErrorMessage, isLikelyServerGlitch, normalizeRefreshIntervalSeconds, validatePort } from './utils';
+import { getErrorMessage, isLikelyServerGlitch, normalizeRefreshIntervalSeconds, totalTokenCount, validatePort } from './utils';
 import { ConversationWatcher } from './watcher';
 
 interface RefreshOptions {
@@ -87,7 +92,8 @@ interface MockDataFile {
 	};
 	modelUsage?: {
 		conversationCount?: number;
-		entries?: ModelUsageSummary['entries'];
+		entries?: UsagePeriod['entries'];
+		projects?: UsagePeriod['projects'];
 	};
 }
 
@@ -110,8 +116,14 @@ async function loadMockData(): Promise<{ statsData: UsageStatistics; modelUsage:
 		};
 	}
 
-	const entries: ModelUsageSummary['entries'] = (testData.modelUsage?.entries ?? []).map(entry => ({ ...entry }));
-	const totalGenerations = entries.reduce((sum, entry) => sum + entry.count, 0);
+	const entries: UsagePeriod['entries'] = (testData.modelUsage?.entries ?? []).map(entry => ({ ...entry }));
+	const period: UsagePeriod = {
+		entries,
+		projects: testData.modelUsage?.projects,
+		totalGenerations: entries.reduce((sum, entry) => sum + entry.count, 0),
+		totalTokens: entries.reduce((sum, { tokens }) => sum + totalTokenCount(tokens), 0),
+		conversationCount: testData.modelUsage?.conversationCount ?? 0
+	};
 
 	return {
 		statsData: {
@@ -121,9 +133,7 @@ async function loadMockData(): Promise<{ statsData: UsageStatistics; modelUsage:
 			credits: testData.usageStatistics.credits
 		},
 		modelUsage: {
-			entries,
-			totalGenerations,
-			conversationCount: testData.modelUsage?.conversationCount ?? entries.length,
+			ranges: { all: period, '30d': period, '7d': period, today: period },
 			scannedAt: now
 		}
 	};
@@ -237,10 +247,11 @@ class ExtensionState implements vscode.Disposable {
 	isFocused = vscode.window.state.focused;
 	lastRefreshTimestamp = 0;
 	lastSuccessfulRefreshTimestamp = 0;
-	notificationManager = new NotificationManager();
+	notificationManager = new NotificationManager((message, error) => this.log(message, error));
 	refreshLoopGeneration = 0;
 	serviceStatus: ServiceStatus = 'loading';
 	publicServiceStatus: PublicServiceStatus | null = null;
+	readonly usageScanner = new ModelUsageScanner();
 	modelUsage: ModelUsageSummary | null = null;
 	globalResets: GlobalResetsData | null;
 	globalResetsEtag?: string;
@@ -266,7 +277,11 @@ class ExtensionState implements vscode.Disposable {
 			}
 		);
 
-		this.usageViewProvider = new UsageViewProvider(this.supportBanner);
+		this.usageViewProvider = new UsageViewProvider(
+			this.supportBanner,
+			context.globalState.get(GLOBAL_STATE_KEYS.USAGE_RANGE),
+			range => this.persistGlobalState(GLOBAL_STATE_KEYS.USAGE_RANGE, range, 'Failed to save usage time range')
+		);
 		this.usageViewProvider.onHistoryChanged = () => {
 			this.persistHistory('replace');
 		};
@@ -315,11 +330,11 @@ class ExtensionState implements vscode.Disposable {
 			entries,
 			dailyUsage,
 			mode
-		).then(saved => {
+		).then(({ data: saved, serialized }) => {
 			if (!this.isActive || mode !== 'merge') {
 				return;
 			}
-			if (JSON.stringify(saved) === beforeSerialized) {
+			if (serialized === beforeSerialized) {
 				return;
 			}
 			this.quotaHistory.replaceData(saved.entries, saved.dailyUsage);
@@ -366,13 +381,15 @@ class ExtensionState implements vscode.Disposable {
 				}
 				this.globalResetsEtag = result.etag;
 				const next = selectNewestGlobalResets(this.globalResets, result.data);
-				if (next && JSON.stringify(next) !== JSON.stringify(this.globalResets)) {
+				if (next && next !== this.globalResets && JSON.stringify(next) !== JSON.stringify(this.globalResets)) {
+					const previous = this.globalResets;
 					this.globalResets = next;
 					void this.persistGlobalState(
 						GLOBAL_STATE_KEYS.GLOBAL_RESETS_CACHE,
 						next,
 						'Failed to cache global resets data'
 					);
+					this.notificationManager.checkGlobalResetNotification(next, previous);
 					this.syncPanel();
 				}
 			})
@@ -421,6 +438,7 @@ class ExtensionState implements vscode.Disposable {
 	}
 
 	dispose(): void {
+		this.usageScanner.dispose();
 		this.statusBarItem?.dispose();
 		this.usageViewProvider.dispose();
 		this.outputChannel?.dispose();
@@ -521,6 +539,7 @@ export function activate(context: vscode.ExtensionContext) {
 		vscode.commands.registerCommand(CLOSE_PANEL_SETTINGS_COMMAND, () => {
 			state?.usageViewProvider.closeSettings();
 		}),
+		vscode.commands.registerCommand(OPEN_SUPPORT_DIALOG_COMMAND, () => openSupportDialog()),
 		vscode.commands.registerCommand(EXPORT_HISTORY_COMMAND, () => exportHistory()),
 		vscode.workspace.onDidChangeConfiguration(e => handleConfigurationChange(e)),
 		vscode.window.onDidChangeActiveColorTheme(() => {
@@ -558,6 +577,21 @@ export function activate(context: vscode.ExtensionContext) {
 			startAutoRefresh(true);
 		}
 	}, INITIAL_DELAY_MS);
+}
+
+async function openSupportDialog(): Promise<void> {
+	const selection = await vscode.window.showInformationMessage(
+		'Enjoying AG Usage?',
+		{ modal: true, detail: 'Support the extension with a quick review or GitHub star.' },
+		'Review',
+		'Star on GitHub'
+	);
+	if (selection === 'Review') {
+		const reviewUrl = isAntigravityIde() ? OPENVSX_REVIEW_URL : VSCODE_MARKETPLACE_REVIEW_URL;
+		await vscode.env.openExternal(vscode.Uri.parse(reviewUrl));
+	} else if (selection === 'Star on GitHub') {
+		await vscode.env.openExternal(vscode.Uri.parse(GITHUB_REPO_URL));
+	}
 }
 
 async function exportHistory(): Promise<void> {
@@ -602,16 +636,19 @@ function handleConfigurationChange(e: vscode.ConfigurationChangeEvent): void {
 
 	let needsPanelUpdate = false;
 	let needsPanelSync = false;
+	let needsHistoryPanelsRefresh = false;
+	let needsUsagePanelRefresh = false;
 	let needsStatusBarRerender = false;
 	let needsAutoRefreshRestart = false;
 	let needsPublicStatusRefresh = false;
 
+	const config = vscode.workspace.getConfiguration(CONFIG_NAMESPACE);
 	if (e.affectsConfiguration(`${CONFIG_NAMESPACE}.enableHistoryTracking`) || e.affectsConfiguration(`${CONFIG_NAMESPACE}.maxHistoryItems`)) {
-		const isEnabled = vscode.workspace.getConfiguration(CONFIG_NAMESPACE).get<boolean>('enableHistoryTracking', true);
+		const isEnabled = config.get<boolean>('enableHistoryTracking', true);
 		if (!isEnabled) {
 			state.quotaHistory.clear();
 		} else {
-			state.quotaHistory.prune();
+			state.quotaHistory.prune(config, isEnabled);
 			if (state.lastStatsData && e.affectsConfiguration(`${CONFIG_NAMESPACE}.enableHistoryTracking`)) {
 				state.quotaHistory.recordSnapshot(state.lastStatsData.groups);
 			}
@@ -620,17 +657,29 @@ function handleConfigurationChange(e: vscode.ConfigurationChangeEvent): void {
 		needsPanelUpdate = true;
 	}
 
-	if ((e.affectsConfiguration(`${CONFIG_NAMESPACE}.notifyOnFullQuota`) || e.affectsConfiguration(`${CONFIG_NAMESPACE}.lowQuotaNotificationThreshold`)) && state.lastStatsData) {
+	if ((
+		e.affectsConfiguration(`${CONFIG_NAMESPACE}.notifyOnFullQuota`) ||
+		e.affectsConfiguration(`${CONFIG_NAMESPACE}.lowQuotaNotificationThreshold`) ||
+		e.affectsConfiguration(`${CONFIG_NAMESPACE}.weeklyResetSoonThresholdHours`)
+	) && state.lastStatsData) {
 		if (e.affectsConfiguration(`${CONFIG_NAMESPACE}.lowQuotaNotificationThreshold`)) {
 			state.notificationManager.clearLowQuotaNotifications();
+		}
+		if (e.affectsConfiguration(`${CONFIG_NAMESPACE}.weeklyResetSoonThresholdHours`)) {
+			state.notificationManager.clearWeeklyResetSoonNotifications();
 		}
 		state.notificationManager.checkQuotaNotifications(state.lastStatsData, state.lastPreviousStatsData);
 	}
 
+	if (e.affectsConfiguration(`${CONFIG_NAMESPACE}.notifyOnServiceHealthIssue`)) {
+		state.notificationManager.checkServiceHealthNotification(state.publicServiceStatus);
+	}
+
 	if (e.affectsConfiguration(`${CONFIG_NAMESPACE}.enablePublicStatus`)) {
-		const isEnabled = vscode.workspace.getConfiguration(CONFIG_NAMESPACE).get<boolean>('enablePublicStatus', true);
+		const isEnabled = config.get<boolean>('enablePublicStatus', true);
 		if (!isEnabled) {
 			state.publicServiceStatus = null;
+			state.notificationManager.checkServiceHealthNotification(null);
 			needsPanelSync = true;
 		} else {
 			needsPublicStatusRefresh = true;
@@ -639,11 +688,14 @@ function handleConfigurationChange(e: vscode.ConfigurationChangeEvent): void {
 
 	if (e.affectsConfiguration(`${CONFIG_NAMESPACE}.historyLimitDisplay`)) {
 		needsPanelUpdate = true;
-		state.usageViewProvider.refreshHistoryPanels();
+		needsHistoryPanelsRefresh = true;
 	}
 
-	if (e.affectsConfiguration(`${CONFIG_NAMESPACE}.panelSections`)) {
+	if (e.affectsConfiguration(`${CONFIG_NAMESPACE}.panelSections`) || e.affectsConfiguration(`${CONFIG_NAMESPACE}.usageMetric`)) {
 		needsPanelUpdate = true;
+		if (e.affectsConfiguration(`${CONFIG_NAMESPACE}.usageMetric`)) {
+			needsUsagePanelRefresh = true;
+		}
 	}
 
 	if (e.affectsConfiguration(`${CONFIG_NAMESPACE}.liveSync`)) {
@@ -667,7 +719,8 @@ function handleConfigurationChange(e: vscode.ConfigurationChangeEvent): void {
 	if (formattingChanged) {
 		needsStatusBarRerender = true;
 		needsPanelUpdate = true;
-		state.usageViewProvider.refreshHistoryPanels();
+		needsHistoryPanelsRefresh = true;
+		needsUsagePanelRefresh = true;
 	}
 
 	const statusBarContentChanged =
@@ -682,8 +735,16 @@ function handleConfigurationChange(e: vscode.ConfigurationChangeEvent): void {
 
 	if (needsPanelSync) {
 		state.syncPanel();
-	} else if (needsPanelUpdate && !state.usageViewProvider.isSettingsOpen()) {
-		state.usageViewProvider.updateView();
+	} else {
+		if (needsPanelUpdate && !state.usageViewProvider.isSettingsOpen()) {
+			state.usageViewProvider.updateView();
+		}
+		if (needsHistoryPanelsRefresh) {
+			state.usageViewProvider.refreshHistoryPanels();
+		}
+		if (needsUsagePanelRefresh) {
+			state.usageViewProvider.refreshUsagePanel();
+		}
 	}
 	if (state.usageViewProvider.isSettingsOpen()) {
 		state.usageViewProvider.syncSettings();
@@ -729,6 +790,7 @@ export async function deactivate(): Promise<void> {
 	state.clearResetTimer();
 	state.clearDisplayTickTimer();
 	state.disposeWatcher();
+	state.usageScanner.dispose();
 	if (state.refreshPromise) {
 		await state.refreshPromise;
 	}
@@ -1050,14 +1112,14 @@ async function executeRefreshPass(currentState: ExtensionState, request: QueuedR
 
 	const refreshModelUsage = async (forceRefresh: boolean): Promise<ModelUsageSummary | null> => {
 		try {
-			return await fetchModelUsage((message, error) => currentState.log(message, error), forceRefresh);
+			return await currentState.usageScanner.fetch((message, error) => currentState.log(message, error), forceRefresh);
 		} catch (error) {
-			currentState.log('Model usage scan failed', error);
+			if (currentState.isActive) { currentState.log('Model usage scan failed', error); }
 			return currentState.modelUsage;
 		}
 	};
 
-	const modelUsagePromise: Promise<ModelUsageSummary | null> | null = USE_MOCK_DATA ? null : refreshModelUsage(forceModelUsage);
+	const modelUsagePromise = USE_MOCK_DATA ? Promise.resolve(null) : refreshModelUsage(forceModelUsage);
 	const publicStatusPromise = !needsPublicStatus || USE_MOCK_DATA || !publicStatusEnabled
 		? Promise.resolve(currentState.publicServiceStatus)
 		: refreshPublicStatus();
@@ -1087,6 +1149,7 @@ async function executeRefreshPass(currentState: ExtensionState, request: QueuedR
 			historyChanged = currentState.quotaHistory.recordSnapshot(statsData.groups);
 		}
 		currentState.publicServiceStatus = publicStatus;
+		currentState.notificationManager.checkServiceHealthNotification(publicStatus);
 
 		const dataToDisplay = serverGlitch && previousStatsData ? previousStatsData : statsData;
 		const result = renderStats(dataToDisplay);
@@ -1127,10 +1190,10 @@ async function executeRefreshPass(currentState: ExtensionState, request: QueuedR
 					fetchStats(connection.port, connection.csrfToken, connection.protocol, message => currentState.log(message)),
 					publicStatusPromise,
 					minDelay,
-					modelUsagePromise ?? Promise.resolve(null)
+					modelUsagePromise
 				]);
 				if (!currentState.isActive) { return; }
-				currentState.modelUsage = modelUsage ?? currentState.modelUsage;
+				currentState.modelUsage = modelUsage;
 				applyStatsUpdate(fetchedStatsData, 'Refresh completed using cached connection', publicStatus);
 				return;
 			} catch (error) {
@@ -1156,10 +1219,10 @@ async function executeRefreshPass(currentState: ExtensionState, request: QueuedR
 			fetchStats(discovered.port, discovered.csrfToken, discovered.protocol, message => currentState.log(message)),
 			publicStatusPromise,
 			minDelay,
-			modelUsagePromise ?? Promise.resolve(null)
+			modelUsagePromise
 		]);
 		if (!currentState.isActive) { return; }
-		currentState.modelUsage = modelUsage ?? currentState.modelUsage;
+		currentState.modelUsage = modelUsage;
 		applyStatsUpdate(fetchedStatsData, 'Refresh completed successfully', publicStatus);
 	} catch (error) {
 		if (!currentState.isActive) { return; }
@@ -1171,10 +1234,11 @@ async function executeRefreshPass(currentState: ExtensionState, request: QueuedR
 		const [, publicStatus, modelUsage] = await Promise.all([
 			minDelay,
 			publicStatusPromise,
-			modelUsagePromise ?? Promise.resolve(null)
+			modelUsagePromise
 		]);
 		if (!currentState.isActive) { return; }
 		currentState.publicServiceStatus = publicStatus;
+		currentState.notificationManager.checkServiceHealthNotification(publicStatus);
 		currentState.modelUsage = modelUsage ?? currentState.modelUsage;
 		const err = error instanceof Error ? error : new Error(String(error));
 		const connectionError = getConnectionErrorDetail(err);

@@ -38,6 +38,11 @@ export interface StoredHistoryData {
 	dailyUsage: DailyUsageEntry[];
 }
 
+export interface HistorySaveResult {
+	data: StoredHistoryData;
+	serialized: string;
+}
+
 export type HistorySaveMode = 'merge' | 'replace';
 
 function getEntryKey(entry: QuotaHistoryEntry): string {
@@ -62,7 +67,7 @@ function parseStoredHistory(raw: string): StoredHistoryData {
 function mergeHistoryData(existing: StoredHistoryData, incoming: StoredHistoryData): StoredHistoryData {
 	const entriesByKey = new Map<string, QuotaHistoryEntry>();
 	for (const entry of existing.entries) {
-		entriesByKey.set(getEntryKey(entry), { ...entry });
+		entriesByKey.set(getEntryKey(entry), entry);
 	}
 	for (const entry of incoming.entries) {
 		entriesByKey.set(getEntryKey(entry), { ...entry });
@@ -83,7 +88,7 @@ function mergeHistoryData(existing: StoredHistoryData, incoming: StoredHistoryDa
 
 	const dailyByKey = new Map<string, DailyUsageEntry>();
 	for (const entry of existing.dailyUsage) {
-		dailyByKey.set(getDailyUsageKey(entry), { ...entry });
+		dailyByKey.set(getDailyUsageKey(entry), entry);
 	}
 	for (const entry of incoming.dailyUsage) {
 		const key = getDailyUsageKey(entry);
@@ -134,8 +139,9 @@ export class HistoryStorage implements vscode.Disposable {
 		entries: QuotaHistoryEntry[],
 		dailyUsage: DailyUsageEntry[],
 		mode: HistorySaveMode = 'merge'
-	): Promise<StoredHistoryData> {
+	): Promise<HistorySaveResult> {
 		let result: StoredHistoryData = { entries, dailyUsage };
+		let serialized = '';
 		const run = async (): Promise<void> => {
 			if (this.disposed) {
 				return;
@@ -145,7 +151,7 @@ export class HistoryStorage implements vscode.Disposable {
 				? mergeHistoryData(await this.readAsync(), incoming)
 				: incoming;
 
-			const serialized = JSON.stringify(result);
+			serialized = JSON.stringify(result);
 			if (serialized === this.lastSerialized) {
 				return;
 			}
@@ -177,7 +183,7 @@ export class HistoryStorage implements vscode.Disposable {
 			() => undefined
 		);
 		await chained;
-		return result;
+		return { data: result, serialized };
 	}
 
 	watch(onExternalChange: (data: StoredHistoryData) => void): void {

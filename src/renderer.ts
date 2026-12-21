@@ -7,17 +7,25 @@ import {
 	MODELS_COLORS,
 	OPEN_PANEL_COMMAND,
 	OPEN_PANEL_SETTINGS_COMMAND,
+	OPEN_SUPPORT_DIALOG_COMMAND,
 	SVG_CONFIG,
 	THEME_COLORS
 } from './constants';
-import { formatQuotaPercent, formatRemainingTimeSeparate, formatStatusBarText, resolveLocale } from './formatter';
+import {
+	formatQuotaPercent,
+	formatRemainingTimeSeparate,
+	formatStatusBarText,
+	getAbsoluteTimeFormat,
+	RemainingTimeFormatOptions,
+	resolveLocale
+} from './formatter';
 import {
 	buildResetTimelineModel,
 	formatShortWeekday,
 	getCategoryColorKey,
 	ResetTimelineModel
 } from './timeline';
-import { QuotaGroup, UsageStatistics } from './types';
+import { QuotaGroup, ResetTimeDisplayMode, UsageStatistics } from './types';
 import { escapeHtml, getProgressStopIndex, isNotStartedQuota, isWeeklyLimitReached, sortQuotaBuckets } from './utils';
 
 const LAYOUT = {
@@ -68,6 +76,7 @@ interface CategorySvgOptions {
 	colors: ThemeColors;
 	plan: string | undefined;
 	now: number;
+	timeFormatOptions: RemainingTimeFormatOptions;
 }
 
 function isLightColorTheme(): boolean {
@@ -182,7 +191,7 @@ function formatTimerDisplayText(timer: ReturnType<typeof formatRemainingTimeSepa
 }
 
 function buildCategorySvg(options: CategorySvgOptions): string {
-	const { category, group, xPosition, colors, plan, now } = options;
+	const { category, group, xPosition, colors, plan, now, timeFormatOptions } = options;
 	const { columnWidth } = SVG_CONFIG;
 	const { cardPadding, cardRadius, textStyleStart, textStyleEnd } = LAYOUT;
 	const { cardHeight, paddingLeft, paddingRight, headerY, bodyY } = CARD_METRICS;
@@ -253,7 +262,7 @@ function buildCategorySvg(options: CategorySvgOptions): string {
 				if (isNotStartedQuota(bucketPercentage, bucketResetMs)) {
 					resetSvg = `<tspan fill-opacity="${OPACITY.medium}">Not started</tspan>`;
 				} else {
-					const timer = formatRemainingTimeSeparate(bucket.resetTime, now);
+					const timer = formatRemainingTimeSeparate(bucket.resetTime, now, timeFormatOptions);
 					const relText = escapeHtml(timer.relativeText);
 					const absText = timer.absoluteText ? escapeHtml(timer.absoluteText) : null;
 
@@ -286,7 +295,7 @@ function buildCategorySvg(options: CategorySvgOptions): string {
 
 	if (isDepleted) {
 		if (typeof group.resetTime === 'number') {
-			const timer = formatRemainingTimeSeparate(group.resetTime, now);
+			const timer = formatRemainingTimeSeparate(group.resetTime, now, timeFormatOptions);
 			const textColor = weeklyLimitReached ? colors.error : colors.text;
 			svg += `
 		<text x="${contentX}" y="${bodyY + 6}" fill="${textColor}" fill-opacity="${OPACITY.high}" ${textStyleStart} font-size="${FONT_SIZE.xl}" font-weight="700">${formatTimerDisplayText(timer)}</text>`;
@@ -314,7 +323,7 @@ function buildCategorySvg(options: CategorySvgOptions): string {
 				svg += `
 		<text x="${contentXEnd}" y="${bodyY}" fill="${colors.text}" fill-opacity="${OPACITY.medium}" ${textStyleEnd} font-size="${FONT_SIZE.md}" font-weight="600">Not started</text>`;
 			} else {
-				const timer = formatRemainingTimeSeparate(group.resetTime, now);
+				const timer = formatRemainingTimeSeparate(group.resetTime, now, timeFormatOptions);
 				const textColor = weeklyLimitReached ? colors.error : colors.text;
 				svg += `
 		<text x="${contentXEnd}" y="${bodyY}" fill="${textColor}" fill-opacity="${OPACITY.high}" ${textStyleEnd} font-size="${FONT_SIZE.md}" font-weight="600">${formatTimerDisplayText(timer)}</text>`;
@@ -434,7 +443,7 @@ function buildSvgContent(
 	plan: string | undefined,
 	now: number,
 	timeline: ResetTimelineModel | null,
-	locale: string | undefined
+	timeFormatOptions: RemainingTimeFormatOptions
 ): string {
 	const { columnWidth, columnPadding } = SVG_CONFIG;
 	const isLight = isLightColorTheme();
@@ -459,7 +468,8 @@ function buildSvgContent(
 				xPosition,
 				colors,
 				plan,
-				now
+				now,
+				timeFormatOptions
 			});
 		}
 	});
@@ -472,7 +482,7 @@ function buildSvgContent(
 			yOffset,
 			colors,
 			isLight,
-			locale
+			locale: timeFormatOptions.locale
 		});
 	}
 
@@ -498,21 +508,26 @@ export function renderStats(data: UsageStatistics): { text: string; tooltip: vsc
 	const config = vscode.workspace.getConfiguration(CONFIG_NAMESPACE);
 	const showTimeline = config.get<boolean>('tooltipResetTimeline', true);
 	const locale = resolveLocale(config.get<string>('dateFormatLocale', 'default'));
+	const timeFormatOptions: RemainingTimeFormatOptions = {
+		displayMode: config.get<ResetTimeDisplayMode>('resetTimeDisplay', 'both'),
+		timeFormat: getAbsoluteTimeFormat(config),
+		locale
+	};
 	const timeline = showTimeline ? buildResetTimelineModel(data, now) : null;
 
 	const tooltip = new vscode.MarkdownString();
 	if (categories.length > 0) {
-		const svgContent = buildSvgContent(categories, groups, weeklyPlanLabel, now, timeline, locale);
+		const svgContent = buildSvgContent(categories, groups, weeklyPlanLabel, now, timeline, timeFormatOptions);
 		tooltip.appendMarkdown(`<img src="data:image/svg+xml;base64,${Buffer.from(svgContent).toString('base64')}"/>\n\n`);
 	} else {
 		tooltip.appendMarkdown('<div align="center">No quota data available.</div>\n\n');
 	}
-	tooltip.appendMarkdown(`<div align="center"><strong>${planDisplay}</strong> · <a href="command:${OPEN_PANEL_COMMAND}">Dashboard</a> · <a href="command:${OPEN_PANEL_SETTINGS_COMMAND}">Settings</a></div>`);
+	tooltip.appendMarkdown(`<div align="center"><strong>${planDisplay}</strong> · <a href="command:${OPEN_PANEL_COMMAND}">Dashboard</a> · <a href="command:${OPEN_PANEL_SETTINGS_COMMAND}">Settings</a> · <a href="command:${OPEN_SUPPORT_DIALOG_COMMAND}">Support</a></div>`);
 	tooltip.isTrusted = true;
 	tooltip.supportHtml = true;
 
 	return {
-		text: formatStatusBarText(groups, categories),
+		text: formatStatusBarText(groups, categories, config),
 		tooltip
 	};
 }

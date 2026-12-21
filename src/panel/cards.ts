@@ -1,8 +1,16 @@
 import { ANTIGRAVITY_PLANS_URL, CATEGORY_ORDER, MS_PER_MINUTE, PROGRESS_STOPS } from '../constants';
 import { isAntigravityIde } from '../environment';
-import { formatFullTimestamp, formatLocalDate, formatQuotaPercent, formatRelativeTime, formatRemainingTimeSeparate } from '../formatter';
+import {
+	formatFullTimestamp,
+	formatLocalDate,
+	formatQuotaPercent,
+	formatRelativeTime,
+	formatRemainingTimeSeparate,
+	getDateTimeFormatter,
+	RemainingTimeFormatOptions
+} from '../formatter';
 import { QuotaHistory, QuotaHistoryEntry } from '../history';
-import { AbsoluteTimeFormat, HistoryLimitDisplayMode, QuotaGroup, UsageStatistics } from '../types';
+import { AbsoluteTimeFormat, HistoryLimitDisplayMode, QuotaGroup, ResetTimeDisplayMode, UsageStatistics } from '../types';
 import { escapeHtml, getProgressStopIndex, isNotStartedQuota, isWeeklyLimitReached, normalizeModelName, sortQuotaBuckets } from '../utils';
 import { ARROW_RIGHT_SVG } from './screens';
 
@@ -57,6 +65,15 @@ export interface HistoryRenderOptions {
 	locale?: string;
 	timeFormat: AbsoluteTimeFormat;
 	historyLimitDisplay: HistoryLimitDisplayMode;
+	resetTimeDisplay: ResetTimeDisplayMode;
+}
+
+function toRemainingTimeOptions(options: HistoryRenderOptions): RemainingTimeFormatOptions {
+	return {
+		displayMode: options.resetTimeDisplay,
+		timeFormat: options.timeFormat,
+		locale: options.locale
+	};
 }
 
 interface ChartMetrics {
@@ -135,8 +152,9 @@ function buildSparklineDotHtml(options: {
 function buildHistoryItemHtml(
 	entry: QuotaHistoryEntry,
 	previousEntry: QuotaHistoryEntry | undefined,
-	locale: string | undefined,
-	timeFormat: AbsoluteTimeFormat
+	timeFormatOptions: RemainingTimeFormatOptions,
+	dateFormatter: Intl.DateTimeFormat,
+	clockFormatter: Intl.DateTimeFormat
 ): string {
 	const deltaClass = getDeltaClass(entry.delta);
 	const isFullyRestored = entry.currentQuota >= 1 && entry.previousQuota < 1;
@@ -150,19 +168,19 @@ function buildHistoryItemHtml(
 	if (!isFullyRestored && entry.resetTime !== null) {
 		let resetHtml: string;
 		if (entry.resetTime > entry.timestamp) {
-			const timer = formatRemainingTimeSeparate(entry.resetTime, entry.timestamp);
+			const timer = formatRemainingTimeSeparate(entry.resetTime, entry.timestamp, timeFormatOptions);
 			resetHtml = timer.absoluteText
 				? `${escapeHtml(timer.absoluteText)} <span class="reset-interval">(${escapeHtml(timer.relativeText)})</span>`
 				: escapeHtml(timer.relativeText);
 		} else {
-			resetHtml = escapeHtml(formatFullTimestamp(entry.resetTime, locale, timeFormat));
+			resetHtml = escapeHtml(formatFullTimestamp(entry.resetTime, timeFormatOptions.locale, timeFormatOptions.timeFormat));
 		}
 		resetRowHtml = `<div class="cell-reset">Reset: ${resetHtml}</div>`;
 	}
 
 	const tsDate = new Date(entry.timestamp);
-	const dateStr = new Intl.DateTimeFormat(locale, { month: '2-digit', day: '2-digit' }).format(tsDate);
-	const timeStr = new Intl.DateTimeFormat(locale, { hour: '2-digit', minute: '2-digit', hour12: timeFormat === '12h' }).format(tsDate);
+	const dateStr = dateFormatter.format(tsDate);
+	const timeStr = clockFormatter.format(tsDate);
 
 	let lapseHtml = '';
 	if (previousEntry !== undefined) {
@@ -320,12 +338,15 @@ function buildDualSeriesSparkline(
 function buildHistoryChartHtml(
 	categoryEntries: QuotaHistoryEntry[],
 	options: HistoryRenderOptions,
-	large: boolean
+	large: boolean,
+	windowed?: { fiveHour: QuotaHistoryEntry[]; weekly: QuotaHistoryEntry[] }
 ): string {
 	const limit = large ? categoryEntries.length : 20;
 	if (options.historyLimitDisplay === 'both') {
-		const fiveHourEntries = categoryEntries.filter(e => e.window === '5h').slice(0, limit).reverse();
-		const weeklyEntries = categoryEntries.filter(e => e.window === 'weekly').slice(0, limit).reverse();
+		const rawFiveHour = windowed ? windowed.fiveHour : categoryEntries.filter(e => e.window === '5h');
+		const rawWeekly = windowed ? windowed.weekly : categoryEntries.filter(e => e.window === 'weekly');
+		const fiveHourEntries = rawFiveHour.slice(0, limit).reverse();
+		const weeklyEntries = rawWeekly.slice(0, limit).reverse();
 		if (fiveHourEntries.length > 0 && weeklyEntries.length > 0) {
 			return buildDualSeriesSparkline(fiveHourEntries, weeklyEntries, options, large);
 		}
@@ -349,21 +370,25 @@ function filterCategoryHistoryEntries(
 
 function buildHistoryListRows(
 	entries: QuotaHistoryEntry[],
-	locale: string | undefined,
-	timeFormat: AbsoluteTimeFormat
+	timeFormatOptions: RemainingTimeFormatOptions
 ): string {
-	return entries.map((entry, index) => buildHistoryItemHtml(entry, entries[index + 1], locale, timeFormat)).join('');
+	const dateFormatter = getDateTimeFormatter(timeFormatOptions.locale, 'md', { month: '2-digit', day: '2-digit' });
+	const clockFormatter = getDateTimeFormatter(timeFormatOptions.locale, `hm:${timeFormatOptions.timeFormat}`, {
+		hour: '2-digit',
+		minute: '2-digit',
+		hour12: timeFormatOptions.timeFormat === '12h'
+	});
+	return entries.map((entry, index) => buildHistoryItemHtml(entry, entries[index + 1], timeFormatOptions, dateFormatter, clockFormatter)).join('');
 }
 
 function buildHistoryListColumn(
 	title: string,
 	entries: QuotaHistoryEntry[],
-	locale: string | undefined,
-	timeFormat: AbsoluteTimeFormat
+	timeFormatOptions: RemainingTimeFormatOptions
 ): string {
 	const countLabel = `${entries.length} ${entries.length === 1 ? 'entry' : 'entries'}`;
 	const contentHtml = entries.length > 0
-		? buildHistoryListRows(entries, locale, timeFormat)
+		? buildHistoryListRows(entries, timeFormatOptions)
 		: '<div class="history-column-empty">No entries yet</div>';
 
 	return `<section class="history-column"><div class="history-column-header"><h2 class="history-column-title">${escapeHtml(title)}</h2><span class="history-page-count">${escapeHtml(countLabel)}</span></div><div class="history-page-list">${contentHtml}</div></section>`;
@@ -375,7 +400,8 @@ export function buildHistoryPanelBody(
 	history: QuotaHistory,
 	options: HistoryRenderOptions
 ): string {
-	const { locale, timeFormat, historyLimitDisplay } = options;
+	const { historyLimitDisplay } = options;
+	const timeFormatOptions = toRemainingTimeOptions(options);
 	const categoryEntries = filterCategoryHistoryEntries(history.getEntries(), category, group, historyLimitDisplay);
 	const escapedCategory = escapeHtml(category);
 	const countLabel = `${categoryEntries.length} ${categoryEntries.length === 1 ? 'entry' : 'entries'}`;
@@ -385,21 +411,19 @@ export function buildHistoryPanelBody(
 		return `<main class="history-page">${headerHtml}<div class="empty-state">No history entries recorded yet</div></main>`;
 	}
 
-	const largeChartHtml = buildHistoryChartHtml(categoryEntries, options, true);
+	const windowed = historyLimitDisplay === 'both'
+		? {
+			fiveHour: categoryEntries.filter(e => e.window === '5h'),
+			weekly: categoryEntries.filter(e => e.window === 'weekly')
+		}
+		: undefined;
+	const largeChartHtml = buildHistoryChartHtml(categoryEntries, options, true, windowed);
 
 	let listsHtml: string;
-	if (historyLimitDisplay === 'both') {
-		const fiveHourEntries = categoryEntries.filter(e => e.window === '5h');
-		const weeklyEntries = categoryEntries.filter(e => e.window === 'weekly');
-		const hasWindowedEntries = fiveHourEntries.length > 0 || weeklyEntries.length > 0;
-
-		if (hasWindowedEntries) {
-			listsHtml = `<div class="history-columns">${buildHistoryListColumn('5h Limit', fiveHourEntries, locale, timeFormat)}${buildHistoryListColumn('Weekly Limit', weeklyEntries, locale, timeFormat)}</div>`;
-		} else {
-			listsHtml = `<div class="history-page-list">${buildHistoryListRows(categoryEntries, locale, timeFormat)}</div>`;
-		}
+	if (windowed && (windowed.fiveHour.length > 0 || windowed.weekly.length > 0)) {
+		listsHtml = `<div class="history-columns">${buildHistoryListColumn('5h Limit', windowed.fiveHour, timeFormatOptions)}${buildHistoryListColumn('Weekly Limit', windowed.weekly, timeFormatOptions)}</div>`;
 	} else {
-		listsHtml = `<div class="history-page-list">${buildHistoryListRows(categoryEntries, locale, timeFormat)}</div>`;
+		listsHtml = `<div class="history-page-list">${buildHistoryListRows(categoryEntries, timeFormatOptions)}</div>`;
 	}
 
 	return `<main class="history-page">${headerHtml}${largeChartHtml}${listsHtml}</main>`;
@@ -421,11 +445,11 @@ function buildHistorySectionHtml(
 function buildCardHeaderHtml(
 	category: string,
 	group: QuotaGroup | undefined,
-	locale: string | undefined,
-	timeFormat: AbsoluteTimeFormat,
+	timeFormatOptions: RemainingTimeFormatOptions,
 	plan: string | undefined,
 	now: number
 ): string {
+	const { locale, timeFormat } = timeFormatOptions;
 	if (!group) {
 		return `<div class="quota-card-header"><div class="quota-card-title"><span class="quota-label">${escapeHtml(category)}</span></div><div class="quota-value">—</div></div>`;
 	}
@@ -464,7 +488,7 @@ function buildCardHeaderHtml(
 				const resetMs = bucket.resetTime - now;
 				if (!isNotStartedQuota(bucketPct, resetMs)) {
 					if (resetMs > 0) {
-						const timer = formatRemainingTimeSeparate(bucket.resetTime, now);
+						const timer = formatRemainingTimeSeparate(bucket.resetTime, now, timeFormatOptions);
 						const primaryHtml = timer.isAbsolute
 							? `<span>${escapeHtml(timer.relativeText)}</span>`
 							: `<span data-countdown-target="${bucket.resetTime}">${escapeHtml(timer.relativeText)}</span>`;
@@ -498,7 +522,7 @@ function buildCardHeaderHtml(
 		const weeklyLimitReached = isWeeklyLimitReached(pct, resetMs, plan);
 		if (weeklyLimitReached) {
 			resetLabel = 'Weekly limit resets at';
-			const timer = formatRemainingTimeSeparate(group.resetTime, now);
+			const timer = formatRemainingTimeSeparate(group.resetTime, now, timeFormatOptions);
 			const primaryHtml = timer.isAbsolute
 				? escapeHtml(timer.relativeText)
 				: `<span data-countdown-target="${group.resetTime}">${escapeHtml(timer.relativeText)}</span>`;
@@ -507,7 +531,7 @@ function buildCardHeaderHtml(
 				: primaryHtml;
 		} else if (!isNotStarted) {
 			if (resetMs > 0) {
-				const timer = formatRemainingTimeSeparate(group.resetTime, now);
+				const timer = formatRemainingTimeSeparate(group.resetTime, now, timeFormatOptions);
 				if (timer.absoluteText) {
 					resetValueHtml = `${escapeHtml(timer.absoluteText)} <span class="reset-interval">(<span data-countdown-target="${group.resetTime}">${escapeHtml(timer.relativeText)}</span>)</span>`;
 				} else if (timer.isAbsolute) {
@@ -547,10 +571,11 @@ export function buildQuotaCards(
 		return '<div class="empty-state">No quota data available</div>';
 	}
 
+	const timeFormatOptions = toRemainingTimeOptions(options);
 	return categories.map(category => {
 		const group = groups[category];
 		const categoryEntries = filterCategoryHistoryEntries(entries, category, group, options.historyLimitDisplay);
-		const headerHtml = buildCardHeaderHtml(category, group, options.locale, options.timeFormat, plan, now);
+		const headerHtml = buildCardHeaderHtml(category, group, timeFormatOptions, plan, now);
 		const historyHtml = buildHistorySectionHtml(category, categoryEntries, options);
 		const historyBlock = historyHtml
 			? `<div class="quota-card-inner-wrap"><div class="quota-card-inner-content">${historyHtml}</div></div>`
