@@ -1,6 +1,6 @@
 {
   "name": "ag-usage",
-  "version": "2.6.0",
+  "version": "2.7.0",
   "displayName": "AG Usage",
   "description": "Track usage of Antigravity AI models",
   "author": "Cristian Militaru",
@@ -84,14 +84,14 @@
         "icon": "$(gear)"
       },
       {
-        "command": "ag-usage.closePanelSettings",
-        "title": "Done Editing Settings",
-        "icon": "$(check)"
-      },
-      {
         "command": "ag-usage.openSupportDialog",
         "title": "Support AG Usage",
         "icon": "$(star)"
+      },
+      {
+        "command": "ag-usage.openUsageCard",
+        "title": "Export Usage Card",
+        "icon": "$(export)"
       }
     ],
     "configuration": {
@@ -147,15 +147,65 @@
           ],
           "description": "How to display the quota limits in the status bar."
         },
-        "ag-usage.statusBarCountdown": {
-          "type": "boolean",
-          "default": true,
-          "description": "Show time remaining until next reset in the status bar when quota reaches 0%."
+        "ag-usage.statusBarFiveHourResetTimeVisibility": {
+          "type": "string",
+          "default": "depleted",
+          "enum": [
+            "off",
+            "depleted",
+            "always"
+          ],
+          "enumDescriptions": [
+            "Never show 5-hour reset times in the status bar",
+            "Replace the 5-hour percentage with the reset time when it reaches 0%",
+            "Always show the 5-hour reset time next to the quota percentage"
+          ],
+          "description": "When to show 5-hour quota reset times in the status bar."
         },
-        "ag-usage.statusBarWeeklyReset": {
-          "type": "boolean",
-          "default": false,
-          "description": "Show time remaining until weekly reset next to the weekly quota percentage in the status bar (e.g. (49% 1d 2h))."
+        "ag-usage.statusBarFiveHourResetTime": {
+          "type": "string",
+          "default": "relative",
+          "enum": [
+            "relative",
+            "absolute",
+            "both"
+          ],
+          "enumDescriptions": [
+            "Show relative reset time (e.g. ~2h 15m)",
+            "Show absolute local reset time (e.g. 15:00)",
+            "Show both relative and absolute reset times (e.g. ~2h 15m / 15:00)"
+          ],
+          "description": "Format for the 5-hour reset time in the status bar. Uses absoluteTimeFormat and dateFormatLocale."
+        },
+        "ag-usage.statusBarWeeklyResetTimeVisibility": {
+          "type": "string",
+          "default": "depleted",
+          "enum": [
+            "off",
+            "depleted",
+            "always"
+          ],
+          "enumDescriptions": [
+            "Never show weekly reset times in the status bar",
+            "Replace the weekly percentage with the reset time when it reaches 0%",
+            "Always show the weekly reset time next to the quota percentage"
+          ],
+          "description": "When to show weekly quota reset times in the status bar."
+        },
+        "ag-usage.statusBarWeeklyResetTime": {
+          "type": "string",
+          "default": "relative",
+          "enum": [
+            "relative",
+            "absolute",
+            "both"
+          ],
+          "enumDescriptions": [
+            "Show relative reset time (e.g. ~5d 2h)",
+            "Show absolute local reset time (e.g. 12/27 09:00)",
+            "Show both relative and absolute reset times (e.g. ~5d 2h / 12/27 09:00)"
+          ],
+          "description": "Format for the weekly reset time in the status bar. Uses absoluteTimeFormat and dateFormatLocale."
         },
         "ag-usage.tooltipResetTimeline": {
           "type": "boolean",
@@ -320,31 +370,22 @@
         {
           "command": "ag-usage.openPanelSettings",
           "when": "false"
-        },
-        {
-          "command": "ag-usage.closePanelSettings",
-          "when": "false"
         }
       ],
       "view/title": [
         {
           "command": "ag-usage.exportHistory",
-          "when": "view == ag-usage.sidebarPanel && !ag-usage.panelSettingsOpen",
+          "when": "view == ag-usage.sidebarPanel",
           "group": "navigation@1"
         },
         {
           "command": "ag-usage.refresh",
-          "when": "view == ag-usage.sidebarPanel && !ag-usage.panelSettingsOpen",
+          "when": "view == ag-usage.sidebarPanel",
           "group": "navigation@2"
         },
         {
           "command": "ag-usage.openPanelSettings",
-          "when": "view == ag-usage.sidebarPanel && !ag-usage.panelSettingsOpen",
-          "group": "navigation@3"
-        },
-        {
-          "command": "ag-usage.closePanelSettings",
-          "when": "view == ag-usage.sidebarPanel && ag-usage.panelSettingsOpen",
+          "when": "view == ag-usage.sidebarPanel",
           "group": "navigation@3"
         }
       ]
@@ -365,11 +406,11 @@
   "devDependencies": {
     "@eslint/js": "^10.0.1",
     "@resvg/resvg-js": "^2.6.2",
-    "@types/node": "^26.6.11",
+    "@types/node": "^26.6.12",
     "@types/vscode": "^1.107.0",
     "esbuild": "^0.28.2",
-    "eslint": "^10.16.0",
+    "eslint": "^10.17.0",
     "typescript": "^6.0.3",
-    "typescript-eslint": "^8.75.0"
+    "typescript-eslint": "^8.77.0"
   }
 }

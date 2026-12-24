@@ -26,7 +26,7 @@ import {
 	SERVER_STARTUP_TOLERANCE_MINUTES,
 	STATUS_BAR_DISPLAY_ITEMS
 } from './constants';
-import { QuotaBucket, QuotaGroup, StatusBarDisplayItem, TokenUsage } from './types';
+import { QuotaBucket, QuotaGroup, ResetTimeDisplayMode, StatusBarDisplayItem, StatusBarResetTimeVisibility, TokenUsage } from './types';
 
 export const MAX_BUFFER_SIZE = 1024 * 1024;
 
@@ -63,6 +63,16 @@ export function normalizeWeeklyResetSoonHours(value: unknown): number {
 		return 0;
 	}
 	return Math.min(MAX_WEEKLY_RESET_SOON_HOURS, Math.max(0, Math.round(value)));
+}
+
+export function normalizeStatusBarResetTimeVisibility(value: unknown): StatusBarResetTimeVisibility {
+	if (value === 'off' || value === 'always') { return value; }
+	return 'depleted';
+}
+
+export function normalizeStatusBarResetTime(value: unknown): ResetTimeDisplayMode {
+	if (value === 'absolute' || value === 'both') { return value; }
+	return 'relative';
 }
 
 export function normalizeStatusBarItems(rawDisplay: unknown): StatusBarDisplayItem[] {

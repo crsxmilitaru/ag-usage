@@ -1,7 +1,7 @@
 import * as vscode from 'vscode';
 import { CONFIG_NAMESPACE, DEFAULT_STATUS_BAR_DISPLAY, DISPLAY_MODE_TO_CATEGORY, MS_PER_DAY, MS_PER_HOUR, MS_PER_MINUTE } from './constants';
-import { AbsoluteTimeFormat, QuotaBucket, QuotaGroup, ResetTimeDisplayMode, StatusBarDisplayItem, StatusBarDisplayMode, StatusBarLimitDisplayMode } from './types';
-import { isNotStartedQuota, normalizeStatusBarItems } from './utils';
+import { AbsoluteTimeFormat, QuotaBucket, QuotaGroup, ResetTimeDisplayMode, StatusBarDisplayItem, StatusBarDisplayMode, StatusBarLimitDisplayMode, StatusBarResetTimeVisibility } from './types';
+import { isNotStartedQuota, normalizeStatusBarItems, normalizeStatusBarResetTime, normalizeStatusBarResetTimeVisibility } from './utils';
 
 export function formatQuotaPercent(fraction: number): number {
 	return Math.round(Math.max(0, Math.min(1, fraction)) * 100);
@@ -143,49 +143,23 @@ export function formatRemainingTimeSeparate(
 	return { relativeText, absoluteText, diffMs, isAbsolute: false };
 }
 
-function getCountdownSuffix(groups: Record<string, QuotaGroup>, categories: string[], showCountdown: boolean, now: number): string {
-	if (!showCountdown) {
-		return '';
-	}
-
-	let earliestResetTime: number | null = null;
-	for (const cat of categories) {
-		const group = groups[cat];
-		if (formatQuotaPercent(group.quota) === 0 && typeof group.resetTime === 'number') {
-			if (earliestResetTime === null || group.resetTime < earliestResetTime) {
-				earliestResetTime = group.resetTime;
-			}
+function getEarliestDepletedReset(groups: Record<string, QuotaGroup>, categories: string[]): { resetTime: number; window?: string } | null {
+	let earliest: { resetTime: number; window?: string } | null = null;
+	for (const category of categories) {
+		const { quota, resetTime, buckets } = groups[category];
+		if (formatQuotaPercent(quota) !== 0 || resetTime === null || !Number.isFinite(resetTime) || resetTime <= 0) {
+			continue;
+		}
+		if (!earliest || resetTime < earliest.resetTime) {
+			const effective = buckets?.find(bucket => formatQuotaPercent(bucket.quota) === 0 && bucket.resetTime === resetTime);
+			earliest = { resetTime, window: effective?.window.toLowerCase() };
 		}
 	}
-
-	if (earliestResetTime === null) {
-		return '';
-	}
-
-	const diffMs = Math.max(0, earliestResetTime - now);
-	return ` ~${formatRelativeTime(diffMs)}`;
+	return earliest;
 }
 
 export function getQuotaBucket(group: QuotaGroup, window: 'weekly' | '5h'): QuotaBucket | undefined {
 	return group.buckets?.find(bucket => bucket.window.toLowerCase() === window);
-}
-
-function formatBucketCountdown(resetTime: number, now: number): string {
-	const diffMs = Math.max(0, resetTime - now);
-	return `~${formatRelativeTime(diffMs)}`;
-}
-
-function formatWeeklyQuota(weekly: QuotaBucket, showWeeklyReset: boolean, now: number): string {
-	const percentValue = formatQuotaPercent(weekly.quota);
-	const percent = `${percentValue}%`;
-	if (!showWeeklyReset || typeof weekly.resetTime !== 'number' || !Number.isFinite(weekly.resetTime) || weekly.resetTime <= 0) {
-		return percent;
-	}
-	const diffMs = Math.max(0, weekly.resetTime - now);
-	if (isNotStartedQuota(percentValue, diffMs)) {
-		return percent;
-	}
-	return `${percent} ${formatRelativeTime(diffMs)}`;
 }
 
 export function formatStatusBarText(
@@ -197,8 +171,45 @@ export function formatStatusBarText(
 	const rawDisplay = config.get<StatusBarDisplayItem[] | StatusBarDisplayMode>('statusBarDisplay', [...DEFAULT_STATUS_BAR_DISPLAY]);
 	const displayItems = normalizeStatusBarItems(rawDisplay);
 	const limitDisplay = config.get<StatusBarLimitDisplayMode>('statusBarLimitDisplay', 'both');
-	const showCountdown = config.get<boolean>('statusBarCountdown', true);
-	const showWeeklyReset = config.get<boolean>('statusBarWeeklyReset', false);
+	const fiveHourVisibility = normalizeStatusBarResetTimeVisibility(config.get<unknown>('statusBarFiveHourResetTimeVisibility', 'depleted'));
+	const weeklyVisibility = normalizeStatusBarResetTimeVisibility(config.get<unknown>('statusBarWeeklyResetTimeVisibility', 'depleted'));
+	const fiveHourMode = normalizeStatusBarResetTime(config.get<unknown>('statusBarFiveHourResetTime', 'relative'));
+	const weeklyMode = normalizeStatusBarResetTime(config.get<unknown>('statusBarWeeklyResetTime', 'relative'));
+	const fallbackVisibility = limitDisplay === 'weekly' ? weeklyVisibility : fiveHourVisibility;
+	const fallbackMode = limitDisplay === 'weekly' ? weeklyMode : fiveHourMode;
+	const resetTimeFormatOptions = {
+		timeFormat: getAbsoluteTimeFormat(config),
+		locale: resolveLocale(config.get<string>('dateFormatLocale', 'default'))
+	};
+
+	const formatResetValue = (percentValue: number, resetTime: number | null, mode: ResetTimeDisplayMode): string => {
+		if (typeof resetTime !== 'number' || !Number.isFinite(resetTime) || resetTime <= 0) {
+			return '';
+		}
+		const diffMs = Math.max(0, resetTime - now);
+		if (isNotStartedQuota(percentValue, diffMs)) {
+			return '';
+		}
+		const timer = formatRemainingTimeSeparate(resetTime, now, { ...resetTimeFormatOptions, displayMode: mode });
+		const prefix = timer.isAbsolute || timer.diffMs <= 0 ? '' : '~';
+		const main = `${prefix}${timer.relativeText}`;
+		return timer.absoluteText ? `${main} / ${timer.absoluteText}` : main;
+	};
+
+	const formatBucket = (quota: number, resetTime: number | null, visibility: StatusBarResetTimeVisibility, mode: ResetTimeDisplayMode): string => {
+		const percent = formatQuotaPercent(quota);
+		if (visibility === 'off') {
+			return `${percent}%`;
+		}
+		if (visibility === 'depleted') {
+			if (percent === 0) {
+				return formatResetValue(0, resetTime, mode) || '0%';
+			}
+			return `${percent}%`;
+		}
+		const resetText = formatResetValue(percent, resetTime, mode);
+		return resetText ? `${percent}% ${resetText}` : `${percent}%`;
+	};
 
 	const formatGroup = (name: string, group: QuotaGroup): string | null => {
 		const weekly = getQuotaBucket(group, 'weekly');
@@ -207,68 +218,59 @@ export function formatStatusBarText(
 			const weeklyResetTime = weekly?.resetTime ?? group.resetTime;
 			const fiveHourResetTime = fiveHour?.resetTime ?? group.resetTime;
 			const isWeeklyDepleted = weekly !== undefined && formatQuotaPercent(weekly.quota) === 0;
-			const isFiveHourDepleted = fiveHour !== undefined && formatQuotaPercent(fiveHour.quota) === 0;
 
 			if (limitDisplay === 'weekly') {
 				if (!weekly) {
 					return null;
 				}
-				if (showCountdown && isWeeklyDepleted && typeof weeklyResetTime === 'number') {
-					return `${name} ${formatBucketCountdown(weeklyResetTime, now)}`;
-				}
-				return `${name} ${formatWeeklyQuota(weekly, showWeeklyReset, now)}`;
+				return `${name} ${formatBucket(weekly.quota, weeklyResetTime, weeklyVisibility, weeklyMode)}`;
 			}
 
 			if (limitDisplay === '5h' || limitDisplay === 'only5h') {
 				if (!fiveHour) {
 					return null;
 				}
-				if (showCountdown && isWeeklyDepleted && typeof weeklyResetTime === 'number') {
-					return `${name} ${formatBucketCountdown(weeklyResetTime, now)}`;
+				if (fiveHourVisibility !== 'off' && isWeeklyDepleted && weekly && typeof weeklyResetTime === 'number') {
+					return `${name} ${formatBucket(weekly.quota, weeklyResetTime, fiveHourVisibility, fiveHourMode)}`;
 				}
-				if (showCountdown && isFiveHourDepleted && typeof fiveHourResetTime === 'number') {
-					return `${name} ${formatBucketCountdown(fiveHourResetTime, now)}`;
-				}
-				return `${name} ${formatQuotaPercent(fiveHour.quota)}%`;
+				return `${name} ${formatBucket(fiveHour.quota, fiveHourResetTime, fiveHourVisibility, fiveHourMode)}`;
 			}
 
-			if (showCountdown && isWeeklyDepleted && typeof weeklyResetTime === 'number') {
-				const countdownText = formatBucketCountdown(weeklyResetTime, now);
-				return !fiveHour ? `${name} (${countdownText})` : `${name} ${countdownText}`;
+			if (weeklyVisibility === 'depleted' && isWeeklyDepleted && typeof weeklyResetTime === 'number') {
+				const resetText = formatResetValue(0, weeklyResetTime, weeklyMode) || '0%';
+				return !fiveHour ? `${name} (${resetText})` : `${name} ${resetText}`;
 			}
-			if (showCountdown && isFiveHourDepleted && typeof fiveHourResetTime === 'number') {
-				const weeklySuffix = weekly
-					? ` (${formatWeeklyQuota(weekly, showWeeklyReset, now)})`
-					: '';
-				return `${name} ${formatBucketCountdown(fiveHourResetTime, now)}${weeklySuffix}`;
+			const fiveHourText = fiveHour ? formatBucket(fiveHour.quota, fiveHourResetTime, fiveHourVisibility, fiveHourMode) : null;
+			const weeklyText = weekly ? formatBucket(weekly.quota, weeklyResetTime, weeklyVisibility, weeklyMode) : null;
+			if (fiveHourText && weeklyText) {
+				return `${name} ${fiveHourText} (${weeklyText})`;
 			}
-			if (weekly && fiveHour) {
-				return `${name} ${formatQuotaPercent(fiveHour.quota)}% (${formatWeeklyQuota(weekly, showWeeklyReset, now)})`;
+			if (fiveHourText) {
+				return `${name} ${fiveHourText}`;
 			}
-			if (fiveHour) {
-				return `${name} ${formatQuotaPercent(fiveHour.quota)}%`;
-			}
-			if (weekly) {
-				return `${name} (${formatWeeklyQuota(weekly, showWeeklyReset, now)})`;
+			if (weeklyText) {
+				return `${name} (${weeklyText})`;
 			}
 		}
 
-		if (showCountdown && formatQuotaPercent(group.quota) === 0 && typeof group.resetTime === 'number') {
-			return `${name} ${formatBucketCountdown(group.resetTime, now)}`;
-		}
-		return `${name} ${formatQuotaPercent(group.quota)}%`;
+		return `${name} ${formatBucket(group.quota, group.resetTime, fallbackVisibility, fallbackMode)}`;
 	};
 
 	const formatStatusBarParts = (parts: string[]): string => {
 		return `$(rocket) ${parts.join('   ')}`;
 	};
 
-	let cachedCountdownSuffix: string | undefined;
-	const getAggregateCountdownSuffix = (): string => {
-		if (cachedCountdownSuffix === undefined) {
-			cachedCountdownSuffix = getCountdownSuffix(groups, categories, showCountdown, now);
+	let cachedAggregateReset: { text: string; replacesPercentage: boolean } | undefined;
+	const getAggregateReset = () => {
+		if (cachedAggregateReset) {
+			return cachedAggregateReset;
 		}
-		return cachedCountdownSuffix;
+		const reset = getEarliestDepletedReset(groups, categories);
+		const effectiveVisibility = reset?.window === 'weekly' ? weeklyVisibility : reset?.window === '5h' ? fiveHourVisibility : fallbackVisibility;
+		const mode = reset?.window === 'weekly' ? weeklyMode : reset?.window === '5h' ? fiveHourMode : fallbackMode;
+		const text = reset && effectiveVisibility !== 'off' ? formatResetValue(0, reset.resetTime, mode) : '';
+		cachedAggregateReset = { text, replacesPercentage: effectiveVisibility === 'depleted' };
+		return cachedAggregateReset;
 	};
 
 	const formatAggregateValue = (mode: 'average' | 'total', withLabel: boolean): string => {
@@ -279,11 +281,14 @@ export function formatStatusBarText(
 		const totalQuota = categories.reduce((sum, cat) => sum + Math.max(0, Math.min(1, groups[cat].quota)), 0);
 		const divisor = mode === 'average' ? categories.length : 1;
 		const percentage = Math.round((totalQuota / divisor) * 100);
-		const countdownSuffix = percentage === 0 ? getAggregateCountdownSuffix() : '';
-		if (countdownSuffix) {
-			return withLabel ? `${label}${countdownSuffix}` : countdownSuffix.trimStart();
+		const reset = percentage === 0 ? getAggregateReset() : undefined;
+		if (reset?.text) {
+			if (reset.replacesPercentage) {
+				return withLabel ? `${label} ${reset.text}` : reset.text;
+			}
+			return `${withLabel ? label + ' ' : ''}${percentage}% ${reset.text}`;
 		}
-		return withLabel ? `${label} ${percentage}%` : `${percentage}%`;
+		return `${withLabel ? label + ' ' : ''}${percentage}%`;
 	};
 
 	if (displayItems.length === 0) {

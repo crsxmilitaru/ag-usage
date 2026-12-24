@@ -4,7 +4,6 @@ import * as vscode from 'vscode';
 import { ConnectionHint, discoverConnection, fetchStats } from './api';
 import {
 	CACHE_TTL_MS,
-	CLOSE_PANEL_SETTINGS_COMMAND,
 	CONFIG_NAMESPACE,
 	DEFAULT_LIVE_SYNC,
 	DEFAULT_REFRESH_INTERVAL,
@@ -26,14 +25,16 @@ import {
 	OPEN_PANEL_COMMAND,
 	OPEN_PANEL_SETTINGS_COMMAND,
 	OPEN_SUPPORT_DIALOG_COMMAND,
+	OPEN_USAGE_CARD_COMMAND,
 	OPENVSX_REVIEW_URL,
-	PANEL_SETTINGS_OPEN_CONTEXT,
 	PUBLIC_STATUS_REFRESH_INTERVAL_MS,
 	REFRESH_COMMAND,
 	RESET_TIMER_BUFFER_MS,
 	RESET_TIMER_MAX_DELAY_MS,
 	RESET_TIMER_RETRY_DELAY_MS,
 	SETTINGS_COMMAND,
+	STARTUP_GRACE_PERIOD_MS,
+	STARTUP_RETRY_DELAY_MS,
 	STATUS_BAR_PRIORITY,
 	USE_MOCK_DATA,
 	VSCODE_MARKETPLACE_REVIEW_URL
@@ -247,6 +248,7 @@ class ExtensionState implements vscode.Disposable {
 	isFocused = vscode.window.state.focused;
 	lastRefreshTimestamp = 0;
 	lastSuccessfulRefreshTimestamp = 0;
+	readonly activatedAt = Date.now();
 	notificationManager = new NotificationManager((message, error) => this.log(message, error));
 	refreshLoopGeneration = 0;
 	serviceStatus: ServiceStatus = 'loading';
@@ -350,6 +352,11 @@ class ExtensionState implements vscode.Disposable {
 		} catch (error) {
 			this.log(failureMessage, error);
 		}
+	}
+
+	isInStartupGracePeriod(): boolean {
+		return this.lastSuccessfulRefreshTimestamp === 0
+			&& (Date.now() - this.activatedAt) < STARTUP_GRACE_PERIOD_MS;
 	}
 
 	syncPanel(errorMessage?: string | null, statsData: UsageStatistics | null = this.lastStatsData): void {
@@ -487,7 +494,72 @@ class ExtensionState implements vscode.Disposable {
 
 let state: ExtensionState | undefined;
 
-export function activate(context: vscode.ExtensionContext) {
+async function migrateStatusBarResetSettingsScope(
+	config: vscode.WorkspaceConfiguration,
+	scope: 'globalValue' | 'workspaceValue' | 'workspaceFolderValue',
+	target: vscode.ConfigurationTarget,
+	storage: vscode.Memento,
+	migrationKey: string
+): Promise<void> {
+	if (storage.get<boolean>(migrationKey)) {
+		return;
+	}
+	const legacyWeekly = config.inspect<boolean>('statusBarWeeklyReset');
+	const legacyCountdown = config.inspect<boolean>('statusBarCountdown');
+	const visibility = config.inspect<string>('statusBarResetTimeVisibility');
+	const fiveHourVis = config.inspect<string>('statusBarFiveHourResetTimeVisibility');
+	const weeklyVis = config.inspect<string>('statusBarWeeklyResetTimeVisibility');
+	const legacyVisibility = visibility?.[scope];
+	const weeklyEnabled = legacyWeekly?.[scope];
+	const countdownEnabled = legacyCountdown?.[scope];
+	if (typeof legacyVisibility !== 'string' && typeof weeklyEnabled !== 'boolean' && typeof countdownEnabled !== 'boolean') {
+		return;
+	}
+	try {
+		if (legacyVisibility === 'off' || legacyVisibility === 'depleted' || legacyVisibility === 'always') {
+			if (fiveHourVis?.[scope] === undefined) {
+				await config.update('statusBarFiveHourResetTimeVisibility', legacyVisibility, target);
+			}
+			if (weeklyVis?.[scope] === undefined) {
+				await config.update('statusBarWeeklyResetTimeVisibility', legacyVisibility, target);
+			}
+		} else {
+			if (weeklyEnabled === true && weeklyVis?.[scope] === undefined) {
+				await config.update('statusBarWeeklyResetTimeVisibility', 'always', target);
+			}
+			if (countdownEnabled === false) {
+				if (fiveHourVis?.[scope] === undefined) {
+					await config.update('statusBarFiveHourResetTimeVisibility', 'off', target);
+				}
+				if (weeklyEnabled !== true && weeklyVis?.[scope] === undefined) {
+					await config.update('statusBarWeeklyResetTimeVisibility', 'off', target);
+				}
+			}
+		}
+		await storage.update(migrationKey, true);
+	} catch (error) {
+		state?.log(`Failed to migrate status bar reset settings (${scope})`, error);
+	}
+}
+
+async function migrateStatusBarResetSettings(context: vscode.ExtensionContext): Promise<void> {
+	const config = vscode.workspace.getConfiguration(CONFIG_NAMESPACE);
+	const migrationKey = 'statusBarResetSettingsMigratedV2';
+	await migrateStatusBarResetSettingsScope(config, 'globalValue', vscode.ConfigurationTarget.Global, context.globalState, migrationKey);
+	await migrateStatusBarResetSettingsScope(config, 'workspaceValue', vscode.ConfigurationTarget.Workspace, context.workspaceState, migrationKey);
+	for (const folder of vscode.workspace.workspaceFolders ?? []) {
+		const folderConfig = vscode.workspace.getConfiguration(CONFIG_NAMESPACE, folder.uri);
+		await migrateStatusBarResetSettingsScope(
+			folderConfig,
+			'workspaceFolderValue',
+			vscode.ConfigurationTarget.WorkspaceFolder,
+			context.workspaceState,
+			`${migrationKey}:${folder.uri.toString()}`
+		);
+	}
+}
+
+export async function activate(context: vscode.ExtensionContext) {
 	if (!isAntigravityIde() && !vscode.extensions.getExtension(GOOGLE_ANTIGRAVITY_EXTENSION_ID)) {
 		vscode.window.showWarningMessage(
 			'AG Usage requires the Antigravity IDE or the Google Antigravity extension to be running.',
@@ -495,9 +567,8 @@ export function activate(context: vscode.ExtensionContext) {
 		);
 	}
 
-	void vscode.commands.executeCommand('setContext', PANEL_SETTINGS_OPEN_CONTEXT, false);
-
 	state = new ExtensionState(context);
+	await migrateStatusBarResetSettings(context);
 	state.usageViewProvider.onDidBecomeVisible = () => {
 		refresh(true, { includePublicStatus: true, followUpIfInFlight: true })
 			.then(() => {
@@ -534,12 +605,11 @@ export function activate(context: vscode.ExtensionContext) {
 		}),
 		vscode.commands.registerCommand(OPEN_PANEL_SETTINGS_COMMAND, () => {
 			state?.usageViewProvider.openSettings();
-			void focusUsagePanel();
-		}),
-		vscode.commands.registerCommand(CLOSE_PANEL_SETTINGS_COMMAND, () => {
-			state?.usageViewProvider.closeSettings();
 		}),
 		vscode.commands.registerCommand(OPEN_SUPPORT_DIALOG_COMMAND, () => openSupportDialog()),
+		vscode.commands.registerCommand(OPEN_USAGE_CARD_COMMAND, () => {
+			state?.usageViewProvider.openUsageCardPanel();
+		}),
 		vscode.commands.registerCommand(EXPORT_HISTORY_COMMAND, () => exportHistory()),
 		vscode.workspace.onDidChangeConfiguration(e => handleConfigurationChange(e)),
 		vscode.window.onDidChangeActiveColorTheme(() => {
@@ -726,8 +796,10 @@ function handleConfigurationChange(e: vscode.ConfigurationChangeEvent): void {
 	const statusBarContentChanged =
 		e.affectsConfiguration(`${CONFIG_NAMESPACE}.statusBarDisplay`) ||
 		e.affectsConfiguration(`${CONFIG_NAMESPACE}.statusBarLimitDisplay`) ||
-		e.affectsConfiguration(`${CONFIG_NAMESPACE}.statusBarCountdown`) ||
-		e.affectsConfiguration(`${CONFIG_NAMESPACE}.statusBarWeeklyReset`) ||
+		e.affectsConfiguration(`${CONFIG_NAMESPACE}.statusBarFiveHourResetTimeVisibility`) ||
+		e.affectsConfiguration(`${CONFIG_NAMESPACE}.statusBarFiveHourResetTime`) ||
+		e.affectsConfiguration(`${CONFIG_NAMESPACE}.statusBarWeeklyResetTimeVisibility`) ||
+		e.affectsConfiguration(`${CONFIG_NAMESPACE}.statusBarWeeklyResetTime`) ||
 		e.affectsConfiguration(`${CONFIG_NAMESPACE}.tooltipResetTimeline`);
 	if (statusBarContentChanged) {
 		needsStatusBarRerender = true;
@@ -736,7 +808,7 @@ function handleConfigurationChange(e: vscode.ConfigurationChangeEvent): void {
 	if (needsPanelSync) {
 		state.syncPanel();
 	} else {
-		if (needsPanelUpdate && !state.usageViewProvider.isSettingsOpen()) {
+		if (needsPanelUpdate) {
 			state.usageViewProvider.updateView();
 		}
 		if (needsHistoryPanelsRefresh) {
@@ -744,11 +816,10 @@ function handleConfigurationChange(e: vscode.ConfigurationChangeEvent): void {
 		}
 		if (needsUsagePanelRefresh) {
 			state.usageViewProvider.refreshUsagePanel();
+			state.usageViewProvider.refreshUsageCardPanel();
 		}
 	}
-	if (state.usageViewProvider.isSettingsOpen()) {
-		state.usageViewProvider.syncSettings();
-	}
+	state.usageViewProvider.syncSettings();
 
 	let triggeredRefresh = false;
 	if (needsAutoRefreshRestart) {
@@ -1021,6 +1092,8 @@ function scheduleNextAutoRefresh(generation?: number): void {
 			return;
 		}
 		delayMs = intervalSeconds * MS_PER_SECOND;
+	} else if (state.isInStartupGracePeriod()) {
+		delayMs = STARTUP_RETRY_DELAY_MS;
 	} else {
 		const failureAttempt = Math.max(1, state.consecutiveFailures);
 		delayMs = Math.min(
@@ -1228,9 +1301,13 @@ async function executeRefreshPass(currentState: ExtensionState, request: QueuedR
 		if (!currentState.isActive) { return; }
 		currentState.lastRefreshSucceeded = false;
 		currentState.lastRefreshTimestamp = Date.now();
-		currentState.consecutiveFailures++;
-		currentState.serviceStatus = 'disconnected';
-		currentState.clearDisplayTickTimer();
+		const err = error instanceof Error ? error : new Error(String(error));
+		const inStartupGrace = currentState.isInStartupGracePeriod();
+		if (!inStartupGrace) {
+			currentState.consecutiveFailures++;
+			currentState.serviceStatus = 'disconnected';
+			currentState.clearDisplayTickTimer();
+		}
 		const [, publicStatus, modelUsage] = await Promise.all([
 			minDelay,
 			publicStatusPromise,
@@ -1240,7 +1317,16 @@ async function executeRefreshPass(currentState: ExtensionState, request: QueuedR
 		currentState.publicServiceStatus = publicStatus;
 		currentState.notificationManager.checkServiceHealthNotification(publicStatus);
 		currentState.modelUsage = modelUsage ?? currentState.modelUsage;
-		const err = error instanceof Error ? error : new Error(String(error));
+		if (inStartupGrace) {
+			currentState.serviceStatus = 'loading';
+			currentState.statusBarItem.text = '$(sync~spin) Connecting...';
+			currentState.statusBarItem.tooltip = 'Connecting to Antigravity...';
+			currentState.statusBarItem.color = undefined;
+			currentState.statusBarItem.backgroundColor = undefined;
+			currentState.log('Startup connection attempt failed; retrying', err);
+			currentState.syncPanel(null);
+			return;
+		}
 		const connectionError = getConnectionErrorDetail(err);
 		currentState.log('Refresh failed', err);
 		if (!isAntigravityIde() && isProcessNotFoundError(err)) {

@@ -16,13 +16,15 @@ import {
 	STATUS_BAR_DISPLAY_ITEMS,
 	STATUS_BAR_PRIORITY
 } from '../constants';
-import { AbsoluteTimeFormat, HistoryLimitDisplayMode, ResetTimeDisplayMode, StatusBarDisplayItem, UsageMetric } from '../types';
+import { AbsoluteTimeFormat, HistoryLimitDisplayMode, ResetTimeDisplayMode, StatusBarDisplayItem, StatusBarResetTimeVisibility, UsageMetric } from '../types';
 import {
 	escapeHtml,
 	normalizeMaxHistoryItems,
 	normalizePanelSectionLayout,
 	normalizeRefreshIntervalSeconds,
 	normalizeStatusBarItems,
+	normalizeStatusBarResetTime,
+	normalizeStatusBarResetTimeVisibility,
 	normalizeWeeklyResetSoonHours,
 	PanelSectionSlot,
 	serializePanelSectionLayout
@@ -35,8 +37,10 @@ export const PANEL_SETTING_KEYS = [
 	'pauseWhenUnfocused',
 	'statusBarDisplay',
 	'statusBarLimitDisplay',
-	'statusBarCountdown',
-	'statusBarWeeklyReset',
+	'statusBarFiveHourResetTimeVisibility',
+	'statusBarFiveHourResetTime',
+	'statusBarWeeklyResetTimeVisibility',
+	'statusBarWeeklyResetTime',
 	'tooltipResetTimeline',
 	'statusBarAlignment',
 	'statusBarPriority',
@@ -67,8 +71,10 @@ export interface PanelSettingsState {
 	pauseWhenUnfocused: boolean;
 	statusBarDisplay: StatusBarDisplayItem[];
 	statusBarLimitDisplay: PanelStatusBarLimitDisplay;
-	statusBarCountdown: boolean;
-	statusBarWeeklyReset: boolean;
+	statusBarFiveHourResetTimeVisibility: StatusBarResetTimeVisibility;
+	statusBarFiveHourResetTime: ResetTimeDisplayMode;
+	statusBarWeeklyResetTimeVisibility: StatusBarResetTimeVisibility;
+	statusBarWeeklyResetTime: ResetTimeDisplayMode;
 	tooltipResetTimeline: boolean;
 	statusBarAlignment: PanelStatusBarAlignment;
 	statusBarPriority: number;
@@ -109,7 +115,6 @@ const COMMON_LOCALES = [
 ] as const;
 
 const RESET_ICON_SVG = '<svg width="13" height="13" viewBox="0 0 16 16" aria-hidden="true"><path fill="currentColor" d="M3.5 8a4.5 4.5 0 1 1 1.32 3.18l-.88.88A5.75 5.75 0 1 0 2.25 8H.5l2.38 2.5L5.25 8H3.5z"/></svg>';
-const BACK_ICON_SVG = '<svg width="14" height="14" viewBox="0 0 16 16" aria-hidden="true"><path fill="currentColor" d="M10.5 2.5L5 8l5.5 5.5-.7.7L3.6 8l6.2-6.2.7.7z"/></svg>';
 const EXTERNAL_SETTINGS_ICON_SVG = '<svg width="14" height="14" viewBox="0 0 16 16" aria-hidden="true"><path fill="currentColor" d="M9.5 2H14v4.5h-1.2V4.05L7.65 9.2l-.85-.85L11.95 3.2H9.5V2zM3 4.5A1.5 1.5 0 0 1 4.5 3H8v1.2H4.5a.3.3 0 0 0-.3.3v7a.3.3 0 0 0 .3.3h7a.3.3 0 0 0 .3-.3V8H13v3.5a1.5 1.5 0 0 1-1.5 1.5h-7A1.5 1.5 0 0 1 3 11.5v-7z"/></svg>';
 const ERROR_ICON_SVG = `<svg width="12" height="12" viewBox="0 0 16 16" role="img" aria-label="Error"><path fill="currentColor" d="${ERROR_CIRCLE_PATH}"/></svg>`;
 
@@ -180,8 +185,10 @@ function collectModifiedKeys(state: Omit<PanelSettingsState, 'modifiedKeys'>): P
 	if (state.pauseWhenUnfocused !== true) { modified.push('pauseWhenUnfocused'); }
 	if (!arraysEqual(state.statusBarDisplay, DEFAULT_STATUS_BAR_DISPLAY)) { modified.push('statusBarDisplay'); }
 	if (state.statusBarLimitDisplay !== 'both') { modified.push('statusBarLimitDisplay'); }
-	if (state.statusBarCountdown !== true) { modified.push('statusBarCountdown'); }
-	if (state.statusBarWeeklyReset !== false) { modified.push('statusBarWeeklyReset'); }
+	if (state.statusBarFiveHourResetTimeVisibility !== 'depleted') { modified.push('statusBarFiveHourResetTimeVisibility'); }
+	if (state.statusBarFiveHourResetTime !== 'relative') { modified.push('statusBarFiveHourResetTime'); }
+	if (state.statusBarWeeklyResetTimeVisibility !== 'depleted') { modified.push('statusBarWeeklyResetTimeVisibility'); }
+	if (state.statusBarWeeklyResetTime !== 'relative') { modified.push('statusBarWeeklyResetTime'); }
 	if (state.tooltipResetTimeline !== true) { modified.push('tooltipResetTimeline'); }
 	if (state.statusBarAlignment !== 'Right') { modified.push('statusBarAlignment'); }
 	if (state.statusBarPriority !== STATUS_BAR_PRIORITY) { modified.push('statusBarPriority'); }
@@ -210,8 +217,10 @@ export function readPanelSettings(): PanelSettingsState {
 		pauseWhenUnfocused: config.get<boolean>('pauseWhenUnfocused', true),
 		statusBarDisplay: normalizeStatusBarItems(config.get<unknown>('statusBarDisplay', [...DEFAULT_STATUS_BAR_DISPLAY])),
 		statusBarLimitDisplay: normalizeStatusBarLimitDisplay(config.get<unknown>('statusBarLimitDisplay', 'both')),
-		statusBarCountdown: config.get<boolean>('statusBarCountdown', true),
-		statusBarWeeklyReset: config.get<boolean>('statusBarWeeklyReset', false),
+		statusBarFiveHourResetTimeVisibility: normalizeStatusBarResetTimeVisibility(config.get<unknown>('statusBarFiveHourResetTimeVisibility', 'depleted')),
+		statusBarFiveHourResetTime: normalizeStatusBarResetTime(config.get<unknown>('statusBarFiveHourResetTime', 'relative')),
+		statusBarWeeklyResetTimeVisibility: normalizeStatusBarResetTimeVisibility(config.get<unknown>('statusBarWeeklyResetTimeVisibility', 'depleted')),
+		statusBarWeeklyResetTime: normalizeStatusBarResetTime(config.get<unknown>('statusBarWeeklyResetTime', 'relative')),
 		tooltipResetTimeline: config.get<boolean>('tooltipResetTimeline', true),
 		statusBarAlignment: normalizeStatusBarAlignment(config.get<unknown>('statusBarAlignment', 'Right')),
 		statusBarPriority: normalizePriority(config.get<number>('statusBarPriority', STATUS_BAR_PRIORITY)),
@@ -241,8 +250,6 @@ function validatePanelSettingValue(key: PanelSettingKey, rawValue: unknown): { v
 	switch (key) {
 		case 'liveSync':
 		case 'pauseWhenUnfocused':
-		case 'statusBarCountdown':
-		case 'statusBarWeeklyReset':
 		case 'tooltipResetTimeline':
 		case 'notifyOnFullQuota':
 		case 'notifyOnGlobalReset':
@@ -283,6 +290,11 @@ function validatePanelSettingValue(key: PanelSettingKey, rawValue: unknown): { v
 			if (rawValue < 0 || rawValue > MAX_WEEKLY_RESET_SOON_HOURS) { return null; }
 			return { value: Math.round(rawValue) };
 		}
+		case 'statusBarFiveHourResetTimeVisibility':
+		case 'statusBarWeeklyResetTimeVisibility':
+			return rawValue === 'off' || rawValue === 'depleted' || rawValue === 'always' ? { value: rawValue } : null;
+		case 'statusBarFiveHourResetTime':
+		case 'statusBarWeeklyResetTime':
 		case 'resetTimeDisplay':
 			return rawValue === 'relative' || rawValue === 'absolute' || rawValue === 'both' ? { value: rawValue } : null;
 		case 'absoluteTimeFormat':
@@ -391,6 +403,71 @@ function buildSegmentedRow(options: {
 	return `<fieldset class="setting-item setting-fieldset${disabledClass}" data-setting-row="${key}"><legend class="setting-label">${escapeHtml(label)}</legend><p id="hint-${key}" class="setting-hint">${escapeHtml(hint)}</p><div class="setting-control-row"><div class="segmented-control">${optionsHtml}</div>${buildResetButton(key, label, modified)}</div></fieldset>`;
 }
 
+function buildSegmentedSubRow(options: {
+	key: PanelSettingKey;
+	label: string;
+	hintId: string;
+	value: string;
+	modified: boolean;
+	choices: ReadonlyArray<{ value: string; label: string }>;
+	disabled?: boolean;
+}): string {
+	const { key, label, hintId, value, modified, choices, disabled = false } = options;
+	const disabledAttr = disabled ? ' disabled' : '';
+	const disabledClass = disabled ? ' is-disabled' : '';
+	const optionsHtml = choices.map(choice => {
+		const id = `setting-${key}-${choice.value}`;
+		const checkedAttr = choice.value === value ? ' checked' : '';
+		return `<div class="segmented-option"><input type="radio" id="${id}" name="${key}" value="${escapeHtml(choice.value)}" class="visually-hidden" aria-describedby="${escapeHtml(hintId)}"${checkedAttr}${disabledAttr}><label for="${id}">${escapeHtml(choice.label)}</label></div>`;
+	}).join('');
+
+	return `<fieldset class="setting-subitem${disabledClass}" data-setting-row="${key}"><legend>${escapeHtml(label)}</legend><div class="setting-control-row"><div class="segmented-control">${optionsHtml}</div>${buildResetButton(key, label, modified)}</div></fieldset>`;
+}
+
+function buildResetTimeGroup(options: {
+	groupId: string;
+	title: string;
+	hint: string;
+	visibilityKey: PanelSettingKey;
+	visibilityValue: StatusBarResetTimeVisibility;
+	formatKey: PanelSettingKey;
+	formatValue: ResetTimeDisplayMode;
+	modified: Set<PanelSettingKey>;
+	disabled: boolean;
+}): string {
+	const { groupId, title, hint, visibilityKey, visibilityValue, formatKey, formatValue, modified, disabled } = options;
+	const hintId = `hint-${groupId}`;
+	const disabledClass = disabled ? ' is-disabled' : '';
+	const visibilityRow = buildSegmentedSubRow({
+		key: visibilityKey,
+		label: 'Show',
+		hintId,
+		value: visibilityValue,
+		modified: modified.has(visibilityKey),
+		disabled,
+		choices: [
+			{ value: 'off', label: 'Off' },
+			{ value: 'depleted', label: 'At 0%' },
+			{ value: 'always', label: 'Always' }
+		]
+	});
+	const formatRow = buildSegmentedSubRow({
+		key: formatKey,
+		label: 'Format',
+		hintId,
+		value: formatValue,
+		modified: modified.has(formatKey),
+		disabled: disabled || visibilityValue === 'off',
+		choices: [
+			{ value: 'relative', label: 'Relative' },
+			{ value: 'absolute', label: 'Absolute' },
+			{ value: 'both', label: 'Both' }
+		]
+	});
+
+	return `<div class="setting-item setting-group${disabledClass}" data-setting-group="${escapeHtml(groupId)}"><div class="setting-group-header"><span class="setting-label">${escapeHtml(title)}</span><p id="${escapeHtml(hintId)}" class="setting-hint">${escapeHtml(hint)}</p></div>${visibilityRow}${formatRow}</div>`;
+}
+
 function buildNumberRow(options: {
 	key: PanelSettingKey;
 	label: string;
@@ -494,16 +571,19 @@ function buildRangeRow(options: {
 	return `<div class="setting-item" data-setting-row="${key}"><div class="setting-row-top"><label for="setting-${key}" class="setting-label">${escapeHtml(label)}</label><output for="setting-${key}" id="output-${key}" class="setting-range-value">${escapeHtml(displayValue)}</output></div><p id="hint-${key}" class="setting-hint">${escapeHtml(hint)}</p><div class="setting-control-row"><input type="range" id="setting-${key}" name="${key}" min="0" max="${max}" step="${step}" value="${value}" class="setting-range" data-unit="${escapeHtml(unit)}" data-zero-label="${escapeHtml(zeroLabel)}" aria-describedby="hint-${key}">${buildResetButton(key, label, modified)}</div></div>`;
 }
 
-function buildSettingsSection(title: string, rows: string[]): string {
-	return `<section class="settings-card"><h2 class="settings-card-title">${title}</h2><div class="settings-group-list">${rows.join('')}</div></section>`;
+function buildSettingsSection(title: string, subtitle: string, rows: string[], wide = false): string {
+	const wideClass = wide ? ' settings-card--wide' : '';
+	return `<section class="settings-card${wideClass}"><div class="settings-card-header"><h2 class="settings-card-title">${title}</h2><p class="settings-card-subtitle">${subtitle}</p></div><div class="settings-group-list">${rows.join('')}</div></section>`;
 }
 
 export function buildSettingsView(settings: PanelSettingsState): string {
 	const modified = new Set<PanelSettingKey>(settings.modifiedKeys);
 	const resetAllDisabled = modified.size === 0 ? ' disabled' : '';
 
-	const sections = [
-		buildSettingsSection('Sync &amp; Refresh', [
+	const generalSection = buildSettingsSection(
+		'General',
+		'Sync behavior and shared date/time formatting used across the extension.',
+		[
 			buildToggleRow({
 				key: 'liveSync',
 				label: 'Live Sync',
@@ -511,12 +591,35 @@ export function buildSettingsView(settings: PanelSettingsState): string {
 				checked: settings.liveSync,
 				modified: modified.has('liveSync')
 			}),
+			buildSegmentedRow({
+				key: 'resetTimeDisplay',
+				label: 'Reset time format',
+				hint: 'Shared format for the dashboard, history tab, and tooltip',
+				value: settings.resetTimeDisplay,
+				modified: modified.has('resetTimeDisplay'),
+				choices: [
+					{ value: 'relative', label: 'Relative' },
+					{ value: 'absolute', label: 'Absolute' },
+					{ value: 'both', label: 'Both' }
+				]
+			}),
 			buildToggleRow({
 				key: 'pauseWhenUnfocused',
 				label: 'Pause when unfocused',
 				hint: 'Pause background refreshes while the window is unfocused',
 				checked: settings.pauseWhenUnfocused,
 				modified: modified.has('pauseWhenUnfocused')
+			}),
+			buildSegmentedRow({
+				key: 'absoluteTimeFormat',
+				label: 'Clock format',
+				hint: 'Clock style for absolute reset timestamps',
+				value: settings.absoluteTimeFormat,
+				modified: modified.has('absoluteTimeFormat'),
+				choices: [
+					{ value: '24h', label: '24h' },
+					{ value: '12h', label: '12h' }
+				]
 			}),
 			buildRangeRow({
 				key: 'refreshInterval',
@@ -528,9 +631,16 @@ export function buildSettingsView(settings: PanelSettingsState): string {
 				unit: 's',
 				zeroLabel: 'None',
 				modified: modified.has('refreshInterval')
-			})
-		]),
-		buildSettingsSection('Status Bar', [
+			}),
+			buildLocaleRow(settings.dateFormatLocale, modified.has('dateFormatLocale'))
+		],
+		true
+	);
+
+	const statusBarSection = buildSettingsSection(
+		'Status Bar',
+		'Customize the items, quota windows, reset times, and position in the status bar.',
+		[
 			buildStatusBarItemsFieldset(settings.statusBarDisplay, modified.has('statusBarDisplay')),
 			buildSegmentedRow({
 				key: 'statusBarLimitDisplay',
@@ -544,27 +654,27 @@ export function buildSettingsView(settings: PanelSettingsState): string {
 					{ value: 'both', label: 'Both' }
 				]
 			}),
-			buildToggleRow({
-				key: 'statusBarCountdown',
-				label: 'Depleted countdown',
-				hint: 'Show time until reset in the status bar at 0%',
-				checked: settings.statusBarCountdown,
-				modified: modified.has('statusBarCountdown')
+			buildResetTimeGroup({
+				groupId: 'statusBarFiveHourReset',
+				title: '5h reset time',
+				hint: 'When and how to show the 5-hour reset time',
+				visibilityKey: 'statusBarFiveHourResetTimeVisibility',
+				visibilityValue: settings.statusBarFiveHourResetTimeVisibility,
+				formatKey: 'statusBarFiveHourResetTime',
+				formatValue: settings.statusBarFiveHourResetTime,
+				modified,
+				disabled: settings.statusBarLimitDisplay === 'weekly'
 			}),
-			buildToggleRow({
-				key: 'statusBarWeeklyReset',
-				label: 'Weekly reset timer',
-				hint: 'Show weekly reset countdown next to the percentage',
-				checked: settings.statusBarWeeklyReset,
-				modified: modified.has('statusBarWeeklyReset'),
+			buildResetTimeGroup({
+				groupId: 'statusBarWeeklyReset',
+				title: 'Weekly reset time',
+				hint: 'When and how to show the weekly reset time',
+				visibilityKey: 'statusBarWeeklyResetTimeVisibility',
+				visibilityValue: settings.statusBarWeeklyResetTimeVisibility,
+				formatKey: 'statusBarWeeklyResetTime',
+				formatValue: settings.statusBarWeeklyResetTime,
+				modified,
 				disabled: settings.statusBarLimitDisplay === '5h'
-			}),
-			buildToggleRow({
-				key: 'tooltipResetTimeline',
-				label: 'Tooltip reset timeline',
-				hint: 'Show the weekly reset timeline in the status bar tooltip',
-				checked: settings.tooltipResetTimeline,
-				modified: modified.has('tooltipResetTimeline')
 			}),
 			buildSegmentedRow({
 				key: 'statusBarAlignment',
@@ -587,34 +697,84 @@ export function buildSettingsView(settings: PanelSettingsState): string {
 				errorText: `Enter a whole number between ${MIN_PRIORITY} and ${MAX_PRIORITY}.`,
 				modified: modified.has('statusBarPriority')
 			})
-		]),
-		buildSettingsSection('Display &amp; Format', [
+		]
+	);
+
+	const tooltipSection = buildSettingsSection(
+		'Tooltip',
+		'Content shown when hovering over the status bar item.',
+		[
+			buildToggleRow({
+				key: 'tooltipResetTimeline',
+				label: 'Reset timeline',
+				hint: 'Show the weekly reset timeline in the status bar tooltip',
+				checked: settings.tooltipResetTimeline,
+				modified: modified.has('tooltipResetTimeline')
+			})
+		]
+	);
+
+	const dashboardSection = buildSettingsSection(
+		'Dashboard',
+		'Sidebar cards, usage overview ranking, history tracking, and service health.',
+		[
+			buildPanelSectionsFieldset(settings.panelSections, modified.has('panelSections')),
 			buildSegmentedRow({
-				key: 'resetTimeDisplay',
-				label: 'Reset time',
-				hint: 'How quota reset times are formatted',
-				value: settings.resetTimeDisplay,
-				modified: modified.has('resetTimeDisplay'),
+				key: 'usageMetric',
+				label: 'Usage metric',
+				hint: 'Rank models and projects by',
+				value: settings.usageMetric,
+				modified: modified.has('usageMetric'),
 				choices: [
-					{ value: 'relative', label: 'Relative' },
-					{ value: 'absolute', label: 'Absolute' },
+					{ value: 'tokens', label: 'Tokens' },
+					{ value: 'generations', label: 'Generations' }
+				]
+			}),
+			buildToggleRow({
+				key: 'enableHistoryTracking',
+				label: 'History tracking',
+				hint: 'Record quota changes and activity (turning off clears saved history)',
+				checked: settings.enableHistoryTracking,
+				modified: modified.has('enableHistoryTracking')
+			}),
+			buildSegmentedRow({
+				key: 'historyLimitDisplay',
+				label: 'History quota limits',
+				hint: 'Which quota windows to show in the history list',
+				value: settings.historyLimitDisplay,
+				modified: modified.has('historyLimitDisplay'),
+				choices: [
+					{ value: '5h', label: '5h' },
+					{ value: 'weekly', label: 'Weekly' },
 					{ value: 'both', label: 'Both' }
-				]
+				],
+				disabled: !settings.enableHistoryTracking
 			}),
-			buildSegmentedRow({
-				key: 'absoluteTimeFormat',
-				label: 'Clock format',
-				hint: 'Clock style for absolute reset timestamps',
-				value: settings.absoluteTimeFormat,
-				modified: modified.has('absoluteTimeFormat'),
-				choices: [
-					{ value: '24h', label: '24h' },
-					{ value: '12h', label: '12h' }
-				]
+			buildNumberRow({
+				key: 'maxHistoryItems',
+				label: 'Max history items',
+				hint: `Entries persisted per group (${MIN_MAX_HISTORY_ITEMS}–${MAX_MAX_HISTORY_ITEMS})`,
+				value: settings.maxHistoryItems,
+				min: MIN_MAX_HISTORY_ITEMS,
+				max: MAX_MAX_HISTORY_ITEMS,
+				errorText: `Enter a whole number between ${MIN_MAX_HISTORY_ITEMS} and ${MAX_MAX_HISTORY_ITEMS}.`,
+				modified: modified.has('maxHistoryItems'),
+				disabled: !settings.enableHistoryTracking
 			}),
-			buildLocaleRow(settings.dateFormatLocale, modified.has('dateFormatLocale'))
-		]),
-		buildSettingsSection('Notifications', [
+			buildToggleRow({
+				key: 'enablePublicStatus',
+				label: 'Service health',
+				hint: 'Fetch public Google Antigravity status from StatusGator',
+				checked: settings.enablePublicStatus,
+				modified: modified.has('enablePublicStatus')
+			})
+		]
+	);
+
+	const notificationsSection = buildSettingsSection(
+		'Notifications',
+		'Desktop alerts for refills, global resets, low quota, and service outages.',
+		[
 			buildToggleRow({
 				key: 'notifyOnFullQuota',
 				label: 'Full quota refill',
@@ -659,60 +819,10 @@ export function buildSettingsView(settings: PanelSettingsState): string {
 				zeroLabel: 'Off',
 				modified: modified.has('weeklyResetSoonThresholdHours')
 			})
-		]),
-		buildSettingsSection('Dashboard &amp; Data', [
-			buildToggleRow({
-				key: 'enableHistoryTracking',
-				label: 'History tracking',
-				hint: 'Record quota changes and activity (turning off clears saved history)',
-				checked: settings.enableHistoryTracking,
-				modified: modified.has('enableHistoryTracking')
-			}),
-			buildSegmentedRow({
-				key: 'historyLimitDisplay',
-				label: 'History quota limits',
-				hint: 'Which quota windows to show in the history list',
-				value: settings.historyLimitDisplay,
-				modified: modified.has('historyLimitDisplay'),
-				choices: [
-					{ value: '5h', label: '5h' },
-					{ value: 'weekly', label: 'Weekly' },
-					{ value: 'both', label: 'Both' }
-				],
-				disabled: !settings.enableHistoryTracking
-			}),
-			buildNumberRow({
-				key: 'maxHistoryItems',
-				label: 'Max history items',
-				hint: `Entries persisted per group (${MIN_MAX_HISTORY_ITEMS}–${MAX_MAX_HISTORY_ITEMS})`,
-				value: settings.maxHistoryItems,
-				min: MIN_MAX_HISTORY_ITEMS,
-				max: MAX_MAX_HISTORY_ITEMS,
-				errorText: `Enter a whole number between ${MIN_MAX_HISTORY_ITEMS} and ${MAX_MAX_HISTORY_ITEMS}.`,
-				modified: modified.has('maxHistoryItems'),
-				disabled: !settings.enableHistoryTracking
-			}),
-			buildToggleRow({
-				key: 'enablePublicStatus',
-				label: 'Service health',
-				hint: 'Fetch public Google Antigravity status from StatusGator',
-				checked: settings.enablePublicStatus,
-				modified: modified.has('enablePublicStatus')
-			}),
-			buildSegmentedRow({
-				key: 'usageMetric',
-				label: 'Usage metric',
-				hint: 'Rank models and projects by',
-				value: settings.usageMetric,
-				modified: modified.has('usageMetric'),
-				choices: [
-					{ value: 'tokens', label: 'Tokens' },
-					{ value: 'generations', label: 'Generations' }
-				]
-			}),
-			buildPanelSectionsFieldset(settings.panelSections, modified.has('panelSections'))
-		])
-	].join('');
+		]
+	);
 
-	return `<header class="settings-header"><button type="button" class="settings-back-btn" data-action="closeSettings" aria-label="Back to dashboard">${BACK_ICON_SVG}<span>Dashboard</span></button><h1 id="settings-title" class="settings-title">Settings</h1><button type="button" class="settings-icon-btn" data-action="openVsCodeSettings" title="Open in VS Code Settings" aria-label="Open in VS Code Settings">${EXTERNAL_SETTINGS_ICON_SVG}</button></header><main class="settings-main"><form id="settings-form" class="settings-form" aria-labelledby="settings-title" novalidate>${sections}</form></main><footer class="settings-footer"><button type="button" class="settings-btn" data-action="openVsCodeSettings">VS Code Settings</button><button type="button" class="settings-btn" data-action="resetAllSettings"${resetAllDisabled}>Reset defaults</button></footer><div id="settings-announcer" class="visually-hidden" role="status" aria-live="polite"></div>`;
+	const sections = `${generalSection}<div class="settings-col">${statusBarSection}${tooltipSection}</div><div class="settings-col">${dashboardSection}${notificationsSection}</div>`;
+
+	return `<div class="settings-shell"><header class="settings-header"><div class="settings-header-copy"><h1 id="settings-title" class="settings-title">AG Usage Settings</h1><p class="settings-subtitle">Configure general behavior, status bar, tooltip, dashboard, and notifications.</p></div><div class="settings-header-actions"><button type="button" class="settings-btn" data-action="resetAllSettings"${resetAllDisabled}>Reset defaults</button><button type="button" class="settings-btn" data-action="openVsCodeSettings">${EXTERNAL_SETTINGS_ICON_SVG}<span>VS Code Settings</span></button></div></header><main class="settings-main"><form id="settings-form" class="settings-form" aria-labelledby="settings-title" novalidate>${sections}</form></main></div><div id="settings-announcer" class="visually-hidden" role="status" aria-live="polite"></div>`;
 }

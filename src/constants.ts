@@ -10,9 +10,8 @@ export const OPEN_PANEL_COMMAND = 'ag-usage.openPanel';
 export const OPEN_MODELS_SETTINGS_COMMAND = 'ag-usage.openModelsSettings';
 export const EXPORT_HISTORY_COMMAND = 'ag-usage.exportHistory';
 export const OPEN_PANEL_SETTINGS_COMMAND = 'ag-usage.openPanelSettings';
-export const CLOSE_PANEL_SETTINGS_COMMAND = 'ag-usage.closePanelSettings';
 export const OPEN_SUPPORT_DIALOG_COMMAND = 'ag-usage.openSupportDialog';
-export const PANEL_SETTINGS_OPEN_CONTEXT = 'ag-usage.panelSettingsOpen';
+export const OPEN_USAGE_CARD_COMMAND = 'ag-usage.openUsageCard';
 
 export const GLOBAL_STATE_KEYS = {
 	SUPPORT_BANNER: 'supportBanner',
@@ -39,6 +38,8 @@ export const MIN_MAX_HISTORY_ITEMS = 1;
 export const MAX_MAX_HISTORY_ITEMS = 200;
 
 export const INITIAL_DELAY_MS = 1500;
+export const STARTUP_GRACE_PERIOD_MS = 15000;
+export const STARTUP_RETRY_DELAY_MS = 2000;
 export const MIN_DISPLAY_DELAY_MS = 300;
 export const SERVER_STARTUP_TOLERANCE_MINUTES = 10;
 export const CACHE_TTL_MS = 300000;

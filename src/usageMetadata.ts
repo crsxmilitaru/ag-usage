@@ -1,9 +1,15 @@
 import { fileURLToPath } from 'node:url';
 import type { ModelUsageEntry, TokenUsage } from './types';
 
+export interface StepTime {
+	day: number;
+	hour: number;
+}
+
 export interface Generation {
 	identity?: Pick<ModelUsageEntry, 'model' | 'thinkingLevel' | 'label'>;
 	day?: number;
+	hour?: number;
 	tokens?: TokenUsage;
 }
 
@@ -86,8 +92,8 @@ function usageKey(data: Uint8Array): string {
 	return asBuffer(data).toString('base64');
 }
 
-export function indexStepDates(rows: Iterable<Record<string, unknown>>): Map<string, number> {
-	const dates = new Map<string, number>();
+export function indexStepDates(rows: Iterable<Record<string, unknown>>): Map<string, StepTime> {
+	const dates = new Map<string, StepTime>();
 	let cachedDayStart = 0;
 	let cachedNextDayStart = 0;
 	for (const { data } of rows) {
@@ -99,11 +105,13 @@ export function indexStepDates(rows: Iterable<Record<string, unknown>>): Map<str
 		const seconds = readFields(timestamp, TIMESTAMP_FIELDS).get(1);
 		if (typeof seconds !== 'number' || seconds <= 0 || seconds > 253402300799) { continue; }
 		const timestampMs = seconds * 1000;
+		const date = new Date(timestampMs);
+		const hour = date.getHours();
 		let day: number;
 		if (timestampMs >= cachedDayStart && timestampMs < cachedNextDayStart) {
 			day = cachedDayStart;
 		} else {
-			day = new Date(timestampMs).setHours(0, 0, 0, 0);
+			day = date.setHours(0, 0, 0, 0);
 			const nextDay = new Date(day);
 			nextDay.setDate(nextDay.getDate() + 1);
 			cachedDayStart = day;
@@ -111,7 +119,14 @@ export function indexStepDates(rows: Iterable<Record<string, unknown>>): Map<str
 		}
 		const key = usageKey(usage);
 		const previous = dates.get(key);
-		dates.set(key, previous === undefined || previous === day ? day : 0);
+		if (!previous) {
+			dates.set(key, { day, hour });
+		} else {
+			dates.set(key, {
+				day: previous.day === day ? day : 0,
+				hour: previous.hour === hour ? hour : -1
+			});
+		}
 	}
 	return dates;
 }
@@ -125,7 +140,7 @@ function readIdentity(value: number | Uint8Array | undefined): Generation['ident
 	return { label, model, thinkingLevel: level ? level[1].trim() : '' };
 }
 
-export function readGeneration(data: Uint8Array, dates: ReadonlyMap<string, number>): Generation | undefined {
+export function readGeneration(data: Uint8Array, dates: ReadonlyMap<string, StepTime>): Generation | undefined {
 	const metadata = readFields(data, GEN_WRAPPER_FIELDS).get(1);
 	if (!(metadata instanceof Uint8Array)) { return undefined; }
 	const fields = readFields(metadata, GEN_META_FIELDS);
@@ -133,9 +148,11 @@ export function readGeneration(data: Uint8Array, dates: ReadonlyMap<string, numb
 	const usage = fields.get(4);
 	if (!(usage instanceof Uint8Array)) { return identity ? { identity } : undefined; }
 	const tokens = readTokenUsage(usage);
-	const day = dates.size > 0 ? dates.get(usageKey(usage)) : undefined;
+	const stepTime = dates.size > 0 ? dates.get(usageKey(usage)) : undefined;
+	const day = stepTime?.day;
+	const hour = stepTime && stepTime.hour >= 0 ? stepTime.hour : undefined;
 	if (!identity && !tokens && day === undefined) { return undefined; }
-	return { identity, day, tokens };
+	return { identity, day, hour, tokens };
 }
 
 function readTokenUsage(usage: Uint8Array): TokenUsage | undefined {

@@ -14,7 +14,7 @@ AG Usage (`ag-usage`) is a Visual Studio Code extension designed to monitor and 
 
 ## Project Structure
 
-- `src/extension.ts`: Extension entry point. Handles activation, deactivation, command registrations (refresh, settings, panel, history export), configuration change events, `ExtensionState` lifecycle management, and refresh scheduling.
+- `src/extension.ts`: Extension entry point. Handles activation, deactivation, command registrations (refresh, settings, panel, history export, usage card), configuration change events, `ExtensionState` lifecycle management, and refresh scheduling.
 - `src/api.ts`: API interaction layer. Discovers running Antigravity processes, extracts CSRF tokens and ports, communicates with internal `LanguageServerService` endpoints (`RetrieveUserQuotaSummary`, `GetUserStatus`, `GetUnleashData`), and aggregates quota statistics.
 - `src/renderer.ts`: Status bar rendering logic. Constructs status bar text, countdown indicators, and rich Markdown tooltips.
 - `src/panel/`: Webview panel provider and dashboard rendering modules:
@@ -22,12 +22,13 @@ AG Usage (`ag-usage`) is a Visual Studio Code extension designed to monitor and 
 - `src/panel/cards.ts`: Plan/credits top row, quota cards, bucket progress bars, and history sparklines/lists.
 - `src/panel/widgets.ts`: StatusGator health chart, reset timeline widget, usage activity heatmap, and global resets calendar.
 - `src/panel/usage.ts`: Renders the sidebar Usage overview summary (30-day totals and daily chart) and the full editor tab (time filter, totals, daily chart, model and project rankings split into top three and Others, and hover token breakdowns).
+- `src/panel/usageCard.ts`: Renders the Usage Card editor tab and shareable SVG/PNG snapshot (date span, token breakdown, top models, activity KPIs, and estimated API value).
 - `src/panel/screens.ts`: Loading, not-found, and error screens, inline error and support banners, fallback error HTML, and tooltip attribute builders.
 - `src/panel/styles.ts`: Dashboard CSS styles.
 - `src/panel/script.ts`: Client-side webview interaction script.
-- `src/panel/settings.ts`: In-panel settings state normalization, validation, persistence, and HTML rendering.
-- `src/panel/settingsStyles.ts`: In-panel settings CSS styles.
-- `src/panel/settingsScript.ts`: Client-side in-panel settings interaction and validation script.
+- `src/panel/settings.ts`: Settings editor tab state normalization, validation, persistence, and HTML rendering.
+- `src/panel/settingsStyles.ts`: Settings editor tab CSS styles.
+- `src/panel/settingsScript.ts`: Client-side Settings editor tab interaction and validation script.
 - `src/watcher.ts`: File system watcher (`ConversationWatcher`) monitoring Antigravity conversation directories for Live Sync refreshes.
 - `src/history.ts`: State management for quota history and daily usage tracking (`QuotaHistory`, `QuotaHistoryEntry`, `DailyUsageEntry`).
 - `src/historyStorage.ts`: Shared disk persistence (`HistoryStorage`) for syncing quota history and daily usage across IDE windows.

@@ -56,17 +56,28 @@ export interface ModelUsageEntry extends UsageCount {
 
 export type UsageRange = 'today' | '7d' | '30d' | 'all';
 
+export type UsageCardRange = '7d' | '30d' | 'all';
+
+export type UsageCardTheme = 'dark' | 'light';
+
 export interface UsageDay {
 	day: number;
 	tokens: number;
 	generations: number;
 }
 
+export interface UsageHour {
+	tokens: number;
+	generations: number;
+}
+
 export interface UsagePeriod {
+	tokenBreakdown?: TokenUsage;
 	totalTokens: number;
 	entries: ModelUsageEntry[];
 	projects?: Array<UsageCount & { name: string; path?: string }>;
 	days?: UsageDay[];
+	hours?: UsageHour[];
 	totalGenerations: number;
 	conversationCount: number;
 }
@@ -109,6 +120,8 @@ export type StatusBarDisplayItem = 'gemini' | 'other' | 'average' | 'total';
 export type StatusBarDisplayMode = StatusBarDisplayItem | 'all';
 
 export type StatusBarLimitDisplayMode = '5h' | 'weekly' | 'both' | 'only5h';
+
+export type StatusBarResetTimeVisibility = 'off' | 'depleted' | 'always';
 
 export type HistoryLimitWindow = '5h' | 'weekly';
 

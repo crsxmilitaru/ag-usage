@@ -92,7 +92,21 @@ export function getUsagePanelScript(): string {
 		'window.addEventListener("contextmenu",e=>e.preventDefault());',
 		CUSTOM_TOOLTIP_SCRIPT,
 		'document.querySelector(".usage-range")?.addEventListener("change",ev=>{uiState.scrollY=window.scrollY;vscode.setState(uiState);vscode.postMessage({command:"setUsageRange",range:ev.target.value})});',
+		'document.querySelector("[data-open-usage-card]")?.addEventListener("click",()=>vscode.postMessage({command:"openUsageCard"}));',
 		'let scrollTimer=null;window.addEventListener("scroll",()=>{if(scrollTimer)return;scrollTimer=setTimeout(()=>{scrollTimer=null;uiState.scrollY=window.scrollY;vscode.setState(uiState)},150)},{passive:true});',
 		'if(typeof uiState.scrollY==="number"&&uiState.scrollY>0)window.scrollTo(0,uiState.scrollY);'
+	].join('');
+}
+
+export function getUsageCardScript(): string {
+	return [
+		'const vscode=acquireVsCodeApi();',
+		'window.addEventListener("contextmenu",e=>e.preventDefault());',
+		'document.querySelector("[data-card-range]")?.addEventListener("change",ev=>vscode.postMessage({command:"setCardRange",range:ev.target.value}));',
+		'document.querySelector("[data-card-theme]")?.addEventListener("change",ev=>vscode.postMessage({command:"setCardTheme",theme:ev.target.value}));',
+		'function getSvg(){const el=document.querySelector(".usage-card-preview svg");return el?new XMLSerializer().serializeToString(el):""}',
+		'function exportPng(btn){const svg=getSvg();if(!svg)return;const orig=btn.textContent;btn.disabled=true;btn.textContent="Rendering…";const blob=new Blob([svg],{type:"image/svg+xml;charset=utf-8"});const url=URL.createObjectURL(blob);const img=new Image();img.onload=()=>{try{const c=document.createElement("canvas");c.width=1600;c.height=920;const ctx=c.getContext("2d");if(ctx){ctx.drawImage(img,0,0,1600,920);vscode.postMessage({command:"saveUsageCardPng",dataUrl:c.toDataURL("image/png")})}else{vscode.postMessage({command:"usageCardError",message:"Failed to render PNG preview."})}}catch{vscode.postMessage({command:"usageCardError",message:"Failed to render PNG preview."})}finally{URL.revokeObjectURL(url);btn.disabled=false;btn.textContent=orig}};img.onerror=()=>{URL.revokeObjectURL(url);btn.disabled=false;btn.textContent=orig;vscode.postMessage({command:"usageCardError",message:"Failed to render PNG preview."})};img.src=url}',
+		'document.querySelectorAll("[data-card-export]").forEach(btn=>btn.addEventListener("click",()=>{const mode=btn.getAttribute("data-card-export");if(mode==="png"){exportPng(btn)}else if(mode==="svg"){const svg=getSvg();if(svg)vscode.postMessage({command:"saveUsageCardSvg",svg})}else if(mode==="copy"){const svg=getSvg();if(svg)vscode.postMessage({command:"copyUsageCardSvg",svg})}}));',
+		'let copyTimer=null;window.addEventListener("message",e=>{if(e.data?.command!=="copyUsageCardResult")return;const btn=document.querySelector(\'[data-card-export="copy"]\');if(!btn)return;clearTimeout(copyTimer);const orig=btn.getAttribute("data-copy-label")||"Copy SVG";btn.textContent=e.data.success?"Copied":"Copy failed";copyTimer=window.setTimeout(()=>{btn.textContent=orig},1800)});'
 	].join('');
 }

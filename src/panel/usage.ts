@@ -157,7 +157,10 @@ function buildDailyUsageChart(
 }
 
 export function buildUsagePanelBody(summary: ModelUsageSummary | null, metric: UsageMetric, range: UsageRange, locale?: string): string {
-	const headerHtml = `<header class="history-page-header"><div class="history-page-title-wrap"><h1 class="history-page-title">Usage Overview</h1></div>${buildUsageFilter(range)}</header>`;
+	const cardButton = summary?.ranges.all.totalGenerations
+		? '<button type="button" class="usage-card-header-btn" data-open-usage-card aria-label="Export usage snapshot card">Usage Card</button>'
+		: '';
+	const headerHtml = `<header class="history-page-header"><div class="history-page-title-wrap"><h1 class="history-page-title">Usage Overview</h1></div><div class="usage-header-controls">${cardButton}${buildUsageFilter(range)}</div></header>`;
 	if (!summary?.ranges.all.totalGenerations) {
 		return `<main class="history-page">${headerHtml}<div class="empty-state">No usage data recorded yet</div></main>`;
 	}

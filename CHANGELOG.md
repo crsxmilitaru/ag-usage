@@ -1,5 +1,12 @@
 # Changelog
 
+## [2.7.0] - 2026-12-24
+
+- Added Usage Card snapshot export (`ag-usage.openUsageCard` and in Usage Overview) to preview, copy, or export shareable usage cards
+- Replaced `ag-usage.statusBarCountdown` and `ag-usage.statusBarWeeklyReset` with separate per-window reset time visibility (`ag-usage.statusBarFiveHourResetTimeVisibility` / `ag-usage.statusBarWeeklyResetTimeVisibility`, each `off`, `depleted`, `always`) and format (`ag-usage.statusBarFiveHourResetTime` / `ag-usage.statusBarWeeklyResetTime`) settings
+- Moved Settings from the sidebar panel into a full editor tab
+- Added a 15-second startup connection grace period to stay in the connecting state while retrying instead of immediately showing an error
+
 ## [2.6.0] - 2026-12-21
 
 - Replaced Most Used Models with Usage overview: a 30-day sidebar summary (totals and daily bar chart) that opens a full editor tab with a persistent time filter, model and project rankings, `ag-usage.usageMetric` (tokens or generations), and hover token breakdowns

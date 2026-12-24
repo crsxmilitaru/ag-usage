@@ -45,7 +45,7 @@
     <img src="https://raw.githubusercontent.com/crsxmilitaru/ag-usage/main/assets/calendar.png" alt="AG Usage Reset Timeline Preview" width="368">
   </p>
 
-- **Usage overview**: Shows your **Last 30 days** totals (tokens, generations, and chats) and a daily bar chart in the sidebar. Click it to open the full **Usage Overview** editor tab with time filters (**Today**, **Last 7 days**, **Last 30 days**, **All time**) and **By model** / **By project** rankings with hover token breakdowns.
+- **Usage overview**: Shows your **Last 30 days** totals (tokens, generations, and chats) and a daily bar chart in the sidebar. Click it to open the full **Usage Overview** editor tab with time filters (**Today**, **Last 7 days**, **Last 30 days**, **All time**), **By model** / **By project** rankings with hover token breakdowns, and a one-click **Usage Card** exporter (PNG/SVG snapshot with token breakdown, cache hit rate, top models, peak hour, streak, average per day, and estimated API value).
 
   <p align="center">
     <img src="https://raw.githubusercontent.com/crsxmilitaru/ag-usage/main/assets/usage-overview.png" alt="AG Usage Overview Preview" width="368">
@@ -63,7 +63,7 @@
     <img src="https://raw.githubusercontent.com/crsxmilitaru/ag-usage/main/assets/global-resets.png" alt="AG Usage Global Resets Calendar Preview" width="368">
   </p>
 
-- **Customizable layout**: Lets you reorder or hide dashboard sections from the in-panel settings view or via extension settings.
+- **Customizable layout**: Lets you reorder or hide dashboard sections from the Settings editor tab or via extension settings.
 
 ### Status bar item
 
@@ -110,13 +110,29 @@
   - `weekly` - Shows only the weekly quota
   - `both` (default) - Shows both 5-hour and weekly quotas
 
+- `ag-usage.statusBarFiveHourResetTimeVisibility`: When to show 5-hour quota reset times in the status bar. Options:
+  - `off` - Never show 5-hour reset times in the status bar
+  - `depleted` (default) - Replace the 5-hour percentage with the reset time when it reaches 0%
+  - `always` - Always show the 5-hour reset time next to the quota percentage
+
+- `ag-usage.statusBarFiveHourResetTime`: Format for the 5-hour reset time in the status bar (uses `ag-usage.absoluteTimeFormat` and `ag-usage.dateFormatLocale`). Options:
+  - `relative` (default) - Show relative reset time (e.g., `~2h 15m`)
+  - `absolute` - Show absolute local reset time (e.g., `15:00`)
+  - `both` - Show both relative and absolute reset times (e.g., `~2h 15m / 15:00`)
+
+- `ag-usage.statusBarWeeklyResetTimeVisibility`: When to show weekly quota reset times in the status bar. Options:
+  - `off` - Never show weekly reset times in the status bar
+  - `depleted` (default) - Replace the weekly percentage with the reset time when it reaches 0%
+  - `always` - Always show the weekly reset time next to the quota percentage
+
+- `ag-usage.statusBarWeeklyResetTime`: Format for the weekly reset time in the status bar (uses `ag-usage.absoluteTimeFormat` and `ag-usage.dateFormatLocale`). Options:
+  - `relative` (default) - Show relative reset time (e.g., `~5d 2h`)
+  - `absolute` - Show absolute local reset time (e.g., `12/27 09:00`)
+  - `both` - Show both relative and absolute reset times (e.g., `~5d 2h / 12/27 09:00`)
+
 - `ag-usage.statusBarAlignment`: Control the alignment of the status bar item. Options: `Left`, `Right` (default).
 
 - `ag-usage.statusBarPriority`: Control the priority of the status bar item. Higher values move the item further to the left (for Right alignment). Default is `100`.
-
-- `ag-usage.statusBarCountdown`: Show time remaining until next reset in the status bar when quota reaches 0%. Default is `true`.
-
-- `ag-usage.statusBarWeeklyReset`: Show time remaining until weekly reset next to the weekly quota percentage in the status bar (e.g., `(67% 1d 2h)`). Default is `false`.
 
 - `ag-usage.tooltipResetTimeline`: Show the weekly reset timeline in the status bar tooltip. Default is `true`.
 
@@ -144,7 +160,7 @@
 
 - `ag-usage.usageMetric`: Rank models and projects by `tokens` (default) or `generations`. If token counts are unavailable, select **Generations** to see rankings.
 
-- `ag-usage.panelSections`: Dashboard section order (`plan`, `health`, `quotas`, `resets`, `usage`, `activity`, `globalResets`). Prefix a section with `!` to hide it (for example `!health`). Reorder or hide sections from the in-panel settings view, or edit this list in settings. Default is all seven in that order.
+- `ag-usage.panelSections`: Dashboard section order (`plan`, `health`, `quotas`, `resets`, `usage`, `activity`, `globalResets`). Prefix a section with `!` to hide it (for example `!health`). Reorder or hide sections from the Settings editor tab, or edit this list in settings. Default is all seven in that order.
 
 - `ag-usage.maxHistoryItems`: Maximum number of history items to persist per group. Default is `50`.
 
@@ -157,6 +173,8 @@
 - `ag-usage.openPanel`: Opens the AG Usage dashboard sidebar.
 
 - `ag-usage.exportHistory`: Exports the metadata history log to a JSON file (available in the dashboard title bar).
+
+- `ag-usage.openUsageCard`: Opens the Usage Card snapshot preview to export a shareable PNG/SVG card or copy the SVG.
 
 ## 🔒 Security & Privacy
 

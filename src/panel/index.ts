@@ -8,7 +8,6 @@ import {
 	GITHUB_REPO_URL,
 	OPEN_MODELS_SETTINGS_COMMAND,
 	OPENVSX_REVIEW_URL,
-	PANEL_SETTINGS_OPEN_CONTEXT,
 	PanelSectionId,
 	REFRESH_COMMAND,
 	SETTINGS_COMMAND,
@@ -18,7 +17,7 @@ import { isAntigravityIde } from '../environment';
 import { getAbsoluteTimeFormat, resolveLocale } from '../formatter';
 import { QuotaHistory } from '../history';
 import { SupportBannerState } from '../supportBanner';
-import { AbsoluteTimeFormat, GlobalResetsData, HistoryLimitDisplayMode, ModelUsageSummary, PublicServiceStatus, QuotaGroup, ResetTimeDisplayMode, ServiceStatus, UsageMetric, UsageRange, UsageStatistics } from '../types';
+import { AbsoluteTimeFormat, GlobalResetsData, HistoryLimitDisplayMode, ModelUsageSummary, PublicServiceStatus, QuotaGroup, ResetTimeDisplayMode, ServiceStatus, UsageCardRange, UsageCardTheme, UsageMetric, UsageRange, UsageStatistics } from '../types';
 import {
 	escapeHtml,
 	getErrorMessage,
@@ -36,7 +35,7 @@ import {
 	buildNotFoundScreen,
 	buildSupportBanner
 } from './screens';
-import { getHistoryPanelScript, getPanelScript, getUsagePanelScript } from './script';
+import { getHistoryPanelScript, getPanelScript, getUsageCardScript, getUsagePanelScript } from './script';
 import {
 	buildSettingsView,
 	normalizeHistoryLimitDisplay,
@@ -53,6 +52,7 @@ import { getSettingsStyles } from './settingsStyles';
 import { getPanelStyles } from './styles';
 import { buildGlobalResetsSection, buildHeatmapSection, buildPublicHealthChart, buildResetCalendarSection } from './widgets';
 import { buildUsageOverview, buildUsagePanelBody, isUsageRange } from './usage';
+import { buildUsageCardPanelBody, isUsageCardRange, isUsageCardTheme } from './usageCard';
 
 interface CalendarMonthState {
 	month: number;
@@ -218,7 +218,7 @@ function buildPanelHtml(options: PanelRenderOptions): string {
 
 function buildSettingsHtml(settings: PanelSettingsState): string {
 	const nonce = crypto.randomBytes(16).toString('base64');
-	return `<!DOCTYPE html><html lang="en"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1.0"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'nonce-${nonce}';"><title>AG Usage Settings</title><style>${getPanelStyles()}${getSettingsStyles()}</style></head><body>${buildSettingsView(settings)}<script nonce="${nonce}">${getSettingsScript(settings)}</script></body></html>`;
+	return `<!DOCTYPE html><html lang="en"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1.0"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'nonce-${nonce}';"><title>AG Usage Settings</title><style>${getPanelStyles()}${getSettingsStyles()}</style></head><body class="settings-page-body">${buildSettingsView(settings)}<script nonce="${nonce}">${getSettingsScript(settings)}</script></body></html>`;
 }
 
 function buildHistoryPanelHtml(category: string, bodyContent: string): string {
@@ -229,6 +229,11 @@ function buildHistoryPanelHtml(category: string, bodyContent: string): string {
 function buildUsagePanelHtml(bodyContent: string): string {
 	const nonce = crypto.randomBytes(16).toString('base64');
 	return `<!DOCTYPE html><html lang="en"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1.0"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'nonce-${nonce}';"><title>Usage Overview</title><style>${getPanelStyles()}</style></head><body class="history-page-body">${bodyContent}${buildCustomTooltipElement()}<script nonce="${nonce}">${getUsagePanelScript()}</script></body></html>`;
+}
+
+function buildUsageCardHtml(bodyContent: string): string {
+	const nonce = crypto.randomBytes(16).toString('base64');
+	return `<!DOCTYPE html><html lang="en"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1.0"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; img-src blob: data:; script-src 'nonce-${nonce}';"><title>Usage Card</title><style>${getPanelStyles()}</style></head><body class="history-page-body">${bodyContent}<script nonce="${nonce}">${getUsageCardScript()}</script></body></html>`;
 }
 
 export class UsageViewProvider implements vscode.WebviewViewProvider {
@@ -245,11 +250,11 @@ export class UsageViewProvider implements vscode.WebviewViewProvider {
 	private lastUpdatedAt: number = Date.now();
 	private heatmapCalendar: CalendarMonthState = createCurrentMonthState();
 	private globalResetsCalendar: CalendarMonthState = createCurrentMonthState();
-	private settingsOpen = false;
 	private readonly supportBanner: SupportBannerState;
-	private renderedMode: 'dashboard' | 'settings' | null = null;
 	private viewDirty = false;
 	private notifiedVisible = false;
+	private settingsPanel?: vscode.WebviewPanel;
+	private settingsPanelDirty = false;
 	private settingsMutationQueue: Promise<void> = Promise.resolve();
 	private pendingSettingsMutations = 0;
 	private viewDisposables: vscode.Disposable[] = [];
@@ -259,6 +264,10 @@ export class UsageViewProvider implements vscode.WebviewViewProvider {
 	private usagePanel?: vscode.WebviewPanel;
 	private usagePanelBodyCache: string | null = null;
 	private usagePanelInputCache: UsagePanelInputState | null = null;
+	private usageCardPanel?: vscode.WebviewPanel;
+	private usageCardBodyCache: string | null = null;
+	private usageCardRange: UsageCardRange = '30d';
+	private usageCardTheme: UsageCardTheme = 'dark';
 	public onHistoryChanged?: (history: QuotaHistory) => void;
 	public onDidBecomeVisible?: () => void;
 	public log?: (message: string, error?: unknown) => void;
@@ -279,7 +288,6 @@ export class UsageViewProvider implements vscode.WebviewViewProvider {
 	) {
 		this.disposeViewListeners();
 		this.view = webviewView;
-		this.renderedMode = null;
 		this.notifiedVisible = false;
 
 		webviewView.webview.options = {
@@ -290,10 +298,8 @@ export class UsageViewProvider implements vscode.WebviewViewProvider {
 		webviewView.onDidDispose(() => {
 			if (this.view === webviewView) {
 				this.view = undefined;
-				this.renderedMode = null;
 				this.viewDirty = false;
 				this.notifiedVisible = false;
-				this.setSettingsOpen(false, false);
 			}
 			this.disposeViewListeners();
 		}, null, this.viewDisposables);
@@ -355,16 +361,6 @@ export class UsageViewProvider implements vscode.WebviewViewProvider {
 				this.shiftCalendarMonth(this.globalResetsCalendar, 1);
 			} else if (command === 'openExternalUrl' && typeof message.url === 'string' && message.url.startsWith('https://')) {
 				void this.openExternalLink(message.url, 'Failed to open external link');
-			} else if (command === 'closeSettings') {
-				this.setSettingsOpen(false, true);
-			} else if (command === 'openVsCodeSettings') {
-				void vscode.commands.executeCommand(SETTINGS_COMMAND);
-			} else if (command === 'updateSetting' && typeof message.key === 'string') {
-				this.enqueueSettingsMutation(() => this.handleUpdateSettingMessage(message.key as string, message.value));
-			} else if (command === 'resetSetting' && typeof message.key === 'string') {
-				this.enqueueSettingsMutation(() => this.handleResetSettingMessage(message.key as string));
-			} else if (command === 'resetAllSettings') {
-				void this.handleResetAllSettingsMessage();
 			}
 		}, null, this.viewDisposables);
 
@@ -397,36 +393,76 @@ export class UsageViewProvider implements vscode.WebviewViewProvider {
 		}
 	}
 
-	private setSettingsOpen(open: boolean, rerender: boolean): void {
-		if (this.settingsOpen === open) { return; }
-		this.settingsOpen = open;
-		void vscode.commands.executeCommand('setContext', PANEL_SETTINGS_OPEN_CONTEXT, this.settingsOpen);
-		if (rerender) {
-			this.updateView();
-		}
-	}
-
-	public isSettingsOpen(): boolean {
-		return this.settingsOpen;
-	}
-
 	public openSettings(): void {
-		this.setSettingsOpen(true, true);
-	}
+		if (this.settingsPanel) {
+			this.syncSettings();
+			this.settingsPanel.reveal(this.settingsPanel.viewColumn ?? vscode.ViewColumn.Active);
+			return;
+		}
 
-	public closeSettings(): void {
-		this.setSettingsOpen(false, true);
+		const panel = vscode.window.createWebviewPanel(
+			'ag-usage.settings',
+			'Settings — AG Usage',
+			vscode.ViewColumn.Active,
+			{ enableScripts: true, localResourceRoots: [] }
+		);
+
+		this.settingsPanel = panel;
+		this.settingsPanelDirty = false;
+
+		const disposables: vscode.Disposable[] = [];
+		disposables.push(
+			panel.webview.onDidReceiveMessage((rawMessage: unknown) => {
+				if (!rawMessage || typeof rawMessage !== 'object') { return; }
+				const message = rawMessage as Record<string, unknown>;
+				const command = message.command;
+				if (command === 'settingsReady') {
+					this.syncSettings();
+				} else if (command === 'openVsCodeSettings') {
+					void vscode.commands.executeCommand(SETTINGS_COMMAND);
+				} else if (command === 'updateSetting' && typeof message.key === 'string') {
+					this.enqueueSettingsMutation(() => this.handleUpdateSettingMessage(message.key as string, message.value));
+				} else if (command === 'resetSetting' && typeof message.key === 'string') {
+					this.enqueueSettingsMutation(() => this.handleResetSettingMessage(message.key as string));
+				} else if (command === 'resetAllSettings') {
+					void this.handleResetAllSettingsMessage();
+				}
+			}),
+			panel.onDidChangeViewState(() => {
+				if (panel.visible && this.settingsPanelDirty) {
+					this.syncSettings();
+				}
+			}),
+			panel.onDidDispose(() => {
+				for (const disposable of disposables) {
+					disposable.dispose();
+				}
+				disposables.length = 0;
+				if (this.settingsPanel === panel) {
+					this.settingsPanel = undefined;
+					this.settingsPanelDirty = false;
+				}
+			})
+		);
+
+		try {
+			panel.webview.html = buildSettingsHtml(readPanelSettings());
+		} catch (error) {
+			const message = getErrorMessage(error);
+			this.log?.('Failed to render settings panel', error);
+			panel.webview.html = buildFallbackErrorHtml(message);
+		}
 	}
 
 	public syncSettings(): void {
-		if (!this.view || !this.settingsOpen || this.renderedMode !== 'settings') { return; }
-		if (!this.view.visible) {
-			this.viewDirty = true;
+		if (!this.settingsPanel) { return; }
+		if (!this.settingsPanel.visible) {
+			this.settingsPanelDirty = true;
 			return;
 		}
 		if (this.pendingSettingsMutations > 0) { return; }
-		this.viewDirty = false;
-		void this.view.webview.postMessage({
+		this.settingsPanelDirty = false;
+		void this.settingsPanel.webview.postMessage({
 			command: 'settingsSync',
 			settings: readPanelSettings()
 		});
@@ -460,11 +496,12 @@ export class UsageViewProvider implements vscode.WebviewViewProvider {
 		} else if (serviceStatus !== 'disconnected') {
 			this.lastErrorMessage = null;
 		}
-		if (this.view && !this.settingsOpen) {
+		if (this.view) {
 			this.updateView();
 		}
 		this.refreshHistoryPanels();
 		this.refreshUsagePanel();
+		this.refreshUsageCardPanel();
 	}
 
 	private setUsageRange(range: unknown): void {
@@ -595,6 +632,8 @@ export class UsageViewProvider implements vscode.WebviewViewProvider {
 			const message = rawMessage as Record<string, unknown>;
 			if (message.command === 'setUsageRange') {
 				this.setUsageRange(message.range);
+			} else if (message.command === 'openUsageCard') {
+				this.openUsageCardPanel();
 			}
 		});
 		panel.onDidDispose(() => {
@@ -648,6 +687,133 @@ export class UsageViewProvider implements vscode.WebviewViewProvider {
 		}
 	}
 
+	public openUsageCardPanel(): void {
+		if (this.usageCardPanel) {
+			this.renderUsageCardPanel(this.usageCardPanel);
+			this.usageCardPanel.reveal(this.usageCardPanel.viewColumn ?? vscode.ViewColumn.Active);
+			return;
+		}
+		if (isUsageCardRange(this.usageRange)) {
+			this.usageCardRange = this.usageRange;
+		}
+		const panel = vscode.window.createWebviewPanel(
+			'ag-usage.usageCard',
+			'Usage Card — AG Usage',
+			vscode.ViewColumn.Active,
+			{ enableScripts: true, localResourceRoots: [] }
+		);
+		this.usageCardPanel = panel;
+		this.usageCardBodyCache = null;
+		const disposables: vscode.Disposable[] = [];
+		disposables.push(
+			panel.webview.onDidReceiveMessage((rawMessage: unknown) => {
+				if (!rawMessage || typeof rawMessage !== 'object') { return; }
+				const message = rawMessage as Record<string, unknown>;
+				const command = message.command;
+				if (command === 'setCardRange' && isUsageCardRange(message.range)) {
+					this.usageCardRange = message.range;
+					this.renderUsageCardPanel(panel);
+				} else if (command === 'setCardTheme' && isUsageCardTheme(message.theme)) {
+					this.usageCardTheme = message.theme;
+					this.renderUsageCardPanel(panel);
+				} else if (command === 'saveUsageCardPng' && typeof message.dataUrl === 'string') {
+					void this.saveUsageCardPng(message.dataUrl);
+				} else if (command === 'saveUsageCardSvg' && typeof message.svg === 'string') {
+					void this.saveUsageCardSvg(message.svg);
+				} else if (command === 'copyUsageCardSvg' && typeof message.svg === 'string') {
+					void vscode.env.clipboard.writeText(message.svg).then(() => {
+						void panel.webview.postMessage({ command: 'copyUsageCardResult', success: true });
+					}, (error: unknown) => {
+						this.log?.('Failed to copy usage card SVG', error);
+						void panel.webview.postMessage({ command: 'copyUsageCardResult', success: false });
+					});
+				} else if (command === 'usageCardError' && typeof message.message === 'string') {
+					vscode.window.showErrorMessage(message.message);
+				}
+			}),
+			panel.onDidDispose(() => {
+				for (const disposable of disposables) {
+					disposable.dispose();
+				}
+				disposables.length = 0;
+				if (this.usageCardPanel === panel) {
+					this.usageCardPanel = undefined;
+					this.usageCardBodyCache = null;
+				}
+			})
+		);
+		this.renderUsageCardPanel(panel);
+	}
+
+	private renderUsageCardPanel(panel: vscode.WebviewPanel): void {
+		try {
+			const config = vscode.workspace.getConfiguration(CONFIG_NAMESPACE);
+			const locale = resolveLocale(config.get<string>('dateFormatLocale', 'default'));
+			const timeFormat = getAbsoluteTimeFormat(config);
+			const metric = readUsageMetric(config);
+			const body = buildUsageCardPanelBody(this.modelUsage, {
+				range: this.usageCardRange,
+				theme: this.usageCardTheme,
+				metric,
+				locale,
+				timeFormat,
+				planName: this.lastStatsData?.planName ?? this.lastStatsData?.plan
+			});
+			if (body === this.usageCardBodyCache) {
+				return;
+			}
+			this.usageCardBodyCache = body;
+			panel.webview.html = buildUsageCardHtml(body);
+		} catch (error) {
+			this.usageCardBodyCache = null;
+			const message = getErrorMessage(error);
+			this.log?.('Failed to render usage card panel', error);
+			panel.webview.html = buildFallbackErrorHtml(message);
+		}
+	}
+
+	public refreshUsageCardPanel(): void {
+		if (this.usageCardPanel) {
+			this.renderUsageCardPanel(this.usageCardPanel);
+		}
+	}
+
+	private async saveUsageCardPng(dataUrl: string): Promise<void> {
+		const prefix = 'data:image/png;base64,';
+		if (!dataUrl.startsWith(prefix)) {
+			vscode.window.showErrorMessage('Invalid PNG image data.');
+			return;
+		}
+		try {
+			const uri = await vscode.window.showSaveDialog({
+				defaultUri: vscode.Uri.file(`ag-usage-${this.usageCardRange}.png`),
+				filters: { 'PNG Image': ['png'] }
+			});
+			if (!uri) { return; }
+			const buffer = Buffer.from(dataUrl.slice(prefix.length), 'base64');
+			await vscode.workspace.fs.writeFile(uri, buffer);
+			vscode.window.showInformationMessage('Usage card exported as PNG.');
+		} catch (error) {
+			this.log?.('Failed to export usage card PNG', error);
+			vscode.window.showErrorMessage(`Failed to export PNG: ${getErrorMessage(error)}`);
+		}
+	}
+
+	private async saveUsageCardSvg(svg: string): Promise<void> {
+		try {
+			const uri = await vscode.window.showSaveDialog({
+				defaultUri: vscode.Uri.file(`ag-usage-${this.usageCardRange}.svg`),
+				filters: { 'SVG Image': ['svg'] }
+			});
+			if (!uri) { return; }
+			await vscode.workspace.fs.writeFile(uri, Buffer.from(svg, 'utf8'));
+			vscode.window.showInformationMessage('Usage card exported as SVG.');
+		} catch (error) {
+			this.log?.('Failed to export usage card SVG', error);
+			vscode.window.showErrorMessage(`Failed to export SVG: ${getErrorMessage(error)}`);
+		}
+	}
+
 	public updateView(): void {
 		if (!this.view) { return; }
 		if (!this.view.visible) {
@@ -655,22 +821,6 @@ export class UsageViewProvider implements vscode.WebviewViewProvider {
 			return;
 		}
 		this.viewDirty = false;
-		if (this.settingsOpen) {
-			if (this.renderedMode === 'settings') {
-				this.syncSettings();
-				return;
-			}
-			try {
-				this.view.webview.html = buildSettingsHtml(readPanelSettings());
-				this.renderedMode = 'settings';
-			} catch (error) {
-				const message = getErrorMessage(error);
-				this.log?.('Failed to render panel settings', error);
-				this.renderedMode = null;
-				this.view.webview.html = buildFallbackErrorHtml(message);
-			}
-			return;
-		}
 		if (!this.quotaHistory) { return; }
 		syncMonthStateToCurrent(this.heatmapCalendar);
 		syncMonthStateToCurrent(this.globalResetsCalendar);
@@ -695,7 +845,6 @@ export class UsageViewProvider implements vscode.WebviewViewProvider {
 				updatedAt: this.lastUpdatedAt,
 				showSupportBanner: this.supportBanner.isVisible
 			});
-			this.renderedMode = 'dashboard';
 		} catch (error) {
 			const message = getErrorMessage(error);
 			this.lastErrorMessage = message;
@@ -716,10 +865,8 @@ export class UsageViewProvider implements vscode.WebviewViewProvider {
 					updatedAt: this.lastUpdatedAt,
 					showSupportBanner: this.supportBanner.isVisible
 				});
-				this.renderedMode = 'dashboard';
 			} catch (fallbackError) {
 				this.log?.('Failed to render usage panel error state', fallbackError);
-				this.renderedMode = null;
 				this.view.webview.html = buildFallbackErrorHtml(message);
 			}
 		}
@@ -742,7 +889,7 @@ export class UsageViewProvider implements vscode.WebviewViewProvider {
 	}
 
 	private async handleUpdateSettingMessage(key: string, value: unknown): Promise<void> {
-		if (!this.settingsOpen) { return; }
+		if (!this.settingsPanel) { return; }
 		try {
 			await updatePanelSetting(key, value);
 		} catch (error) {
@@ -752,7 +899,7 @@ export class UsageViewProvider implements vscode.WebviewViewProvider {
 	}
 
 	private async handleResetSettingMessage(key: string): Promise<void> {
-		if (!this.settingsOpen) { return; }
+		if (!this.settingsPanel) { return; }
 		try {
 			await resetPanelSetting(key);
 		} catch (error) {
@@ -762,15 +909,15 @@ export class UsageViewProvider implements vscode.WebviewViewProvider {
 	}
 
 	private async handleResetAllSettingsMessage(): Promise<void> {
-		if (!this.settingsOpen) { return; }
+		if (!this.settingsPanel) { return; }
 		const confirmation = await vscode.window.showWarningMessage(
 			'Reset all AG Usage settings to their default values?',
 			{ modal: true },
 			'Reset'
 		);
-		if (confirmation !== 'Reset' || !this.settingsOpen) { return; }
+		if (confirmation !== 'Reset' || !this.settingsPanel) { return; }
 		this.enqueueSettingsMutation(async () => {
-			if (!this.settingsOpen) { return; }
+			if (!this.settingsPanel) { return; }
 			try {
 				await resetAllPanelSettings();
 			} catch (error) {
@@ -811,7 +958,6 @@ export class UsageViewProvider implements vscode.WebviewViewProvider {
 	}
 
 	public dispose(): void {
-		this.setSettingsOpen(false, false);
 		this.disposeViewListeners();
 		for (const panel of this.historyPanels.values()) {
 			panel.dispose();
@@ -823,8 +969,13 @@ export class UsageViewProvider implements vscode.WebviewViewProvider {
 		this.usagePanel = undefined;
 		this.usagePanelBodyCache = null;
 		this.usagePanelInputCache = null;
+		this.usageCardPanel?.dispose();
+		this.usageCardPanel = undefined;
+		this.usageCardBodyCache = null;
+		this.settingsPanel?.dispose();
+		this.settingsPanel = undefined;
+		this.settingsPanelDirty = false;
 		this.view = undefined;
-		this.renderedMode = null;
 		this.viewDirty = false;
 		this.notifiedVisible = false;
 	}

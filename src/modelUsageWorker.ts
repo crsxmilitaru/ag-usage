@@ -4,14 +4,15 @@ import type { DatabaseSync } from 'node:sqlite';
 import { parentPort } from 'node:worker_threads';
 import { MODEL_USAGE_CONVERSATION_DIRS } from './constants';
 import type { ScanMessage } from './modelusage';
-import { ModelUsageEntry, ModelUsageSummary, TokenUsage, UsageCount, UsageDay, UsagePeriod } from './types';
-import { Generation, indexStepDates, readGeneration, readProjectPath } from './usageMetadata';
+import { ModelUsageEntry, ModelUsageSummary, TokenUsage, UsageCount, UsageDay, UsageHour, UsagePeriod } from './types';
+import { Generation, indexStepDates, readGeneration, readProjectPath, StepTime } from './usageMetadata';
 import { getGeminiDir, isMissingPathError, totalTokenCount } from './utils';
 
 type ScanLogger = (message: string, error?: unknown) => void;
 
 interface Bucket extends UsageCount {
 	day: number;
+	hour: number;
 	identity: Generation['identity'];
 }
 
@@ -62,7 +63,7 @@ function readProject(db: DatabaseSync, log: ScanLogger): string | undefined {
 }
 
 function readGenerations(db: DatabaseSync, log: ScanLogger): Bucket[] {
-	let dates = new Map<string, number>();
+	let dates = new Map<string, StepTime>();
 	try {
 		dates = indexStepDates(db.prepare('SELECT metadata AS data FROM steps WHERE metadata IS NOT NULL').iterate());
 	} catch (error) {
@@ -74,17 +75,17 @@ function readGenerations(db: DatabaseSync, log: ScanLogger): Bucket[] {
 		if (!(data instanceof Uint8Array)) { continue; }
 		const generation = readGeneration(data, dates);
 		if (!generation) { continue; }
-		const { day = 0, identity, tokens } = generation;
+		const { day = 0, hour = -1, identity, tokens } = generation;
 		let models = days.get(day);
 		if (!models) {
 			models = new Map();
 			days.set(day, models);
 		}
-		const label = identity?.label ?? '';
-		let bucket = models.get(label);
+		const key = `${hour}:${identity?.label ?? ''}`;
+		let bucket = models.get(key);
 		if (!bucket) {
-			bucket = { day, identity, count: 0 };
-			models.set(label, bucket);
+			bucket = { day, hour, identity, count: 0 };
+			models.set(key, bucket);
 			usages.push(bucket);
 		}
 		addUsage(bucket, 1, tokens);
@@ -176,19 +177,24 @@ class Period {
 	private readonly models = new Map<string, ModelUsageEntry>();
 	private readonly projects = new Map<string, UsageCount>();
 	private readonly days = new Map<number, UsageDay>();
+	private readonly hours: UsageHour[] = Array.from({ length: 24 }, () => ({ tokens: 0, generations: 0 }));
+	private hasHourData = false;
 	private lastChat?: FileCacheEntry;
 	private conversationCount = 0;
-	private totalGenerations = 0;
-	private totalTokens = 0;
+	private readonly totals: UsageCount = { count: 0 };
 
-	add(chat: FileCacheEntry, { day, identity, tokens, count }: Bucket): void {
+	add(chat: FileCacheEntry, { day, hour, identity, tokens, count }: Bucket): void {
 		if (this.lastChat !== chat) {
 			this.lastChat = chat;
 			this.conversationCount++;
 		}
 		const tokenTotal = totalTokenCount(tokens);
-		this.totalGenerations += count;
-		this.totalTokens += tokenTotal;
+		addUsage(this.totals, count, tokens);
+		if (hour >= 0 && hour < 24) {
+			this.hasHourData = true;
+			this.hours[hour].tokens += tokenTotal;
+			this.hours[hour].generations += count;
+		}
 		if (day > 0) {
 			let entry = this.days.get(day);
 			if (!entry) {
@@ -221,8 +227,10 @@ class Period {
 			entries: [...this.models.values()],
 			projects: [...this.projects].map(([folder, usage]) => ({ name: path.basename(folder) || folder, path: folder, ...usage })),
 			days: [...this.days.values()].sort((a, b) => a.day - b.day),
-			totalTokens: this.totalTokens,
-			totalGenerations: this.totalGenerations,
+			...(this.hasHourData ? { hours: this.hours } : {}),
+			tokenBreakdown: this.totals.tokens,
+			totalTokens: totalTokenCount(this.totals.tokens),
+			totalGenerations: this.totals.count,
 			conversationCount: this.conversationCount
 		};
 	}
